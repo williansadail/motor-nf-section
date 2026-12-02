@@ -1,0 +1,7 @@
+# Reverte o codigo da UI 3.2 para UI 3.1. Ambas usam schema 0006.
+# Preserva banco, rascunhos e arquivos fiscais; nao executar downgrade.
+services:
+  api:
+    image: nfse-plataforma:rollback-ui-3.2-20261016
+  worker:
+    image: nfse-plataforma:rollback-ui-3.2-20261016

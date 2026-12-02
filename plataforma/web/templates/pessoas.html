@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, tabela, painel_detalhe, paginacao, identificacao, endereco_dual %}
+{% block conteudo %}
+<div x-data="pessoas()" x-init="iniciar()">
+  {% call cabecalho_pagina('Empresas e pessoas com quem cada emitente se relaciona: tomadores, intermediários, destinatários e fornecedores. A lista cresce sozinha a cada emissão; aqui se corrige, completa e desativa.') %}
+    <button type="button" class="secundario" @click="importar()" :disabled="!empresaId || importando">{{ icone('download') }} <span x-text="importando ? 'Importando…' : 'Importar do histórico'"></span></button>
+  {% endcall %}
+
+  <form class="filtros bloco grid compacta" @submit.prevent="carregar()">
+    <label x-show="empresas.length > 1">Emitente
+      <select x-model="empresaId" @change="carregar()"><template x-for="e in empresas" :key="e.id"><option :value="e.id" x-text="e.razao_social"></option></template></select>
+    </label>
+    <label class="medio">Buscar <input x-model="filtro.q" @input.debounce.300ms="carregar()" placeholder="nome, nome fantasia, CPF/CNPJ ou NIF"></label>
+    <label>Papel
+      <select x-model="filtro.papel" @change="carregar()"><option value="">todos</option><option value="tomador">tomador</option><option value="intermediario">intermediário</option><option value="destinatario">destinatário</option><option value="fornecedor">fornecedor</option></select>
+    </label>
+    <label class="marcar"><input type="checkbox" x-model="filtro.inativos" @change="carregar()"> mostrar inativos</label>
+    <span class="sub" x-text="total !== null ? total.toLocaleString('pt-BR') + ' cadastro(s)' : ''"></span>
+  </form>
+
+  <template x-if="tarefa">
+    <div class="aviso" :class="tarefa.status === 'erro' ? 'err' : (tarefa.ativa ? 'warn' : 'ok')">{{ icone('download') }}
+      <div><b>Importação #<span x-text="tarefa.id"></span> · <span x-text="tarefa.status"></span></b>
+        <span x-text="' — ' + (tarefa.progresso.fase || '')"></span>
+        <span class="sub" x-text="' · pedidos ' + (tarefa.progresso.solicitacoes||0) + ' · notas ' + (tarefa.progresso.notas||0) + (tarefa.progresso.criadas != null ? ' · cadastros novos ' + tarefa.progresso.criadas : '')"></span></div>
+    </div>
+  </template>
+
+  <details class="bloco" x-ref="cadastro">
+    <summary>{{ icone('plus') }} Nova empresa / pessoa</summary>
+    <form class="grid aninhado" @submit.prevent="criar()">
+      {{ identificacao('nova', 'novaOnde', 'somente números', sem_nif=False) }}
+      <div class="campo" x-show="novaOnde==='br'">
+        <span class="rotulo">Cartão CNPJ</span>
+        <button type="button" class="secundario" @click="buscarCnpj(nova)" :disabled="(nova.documento||'').replace(/\D/g,'').length !== 14">{{ icone('search') }} Preencher pelo cartão</button>
+        <span class="ajuda">razão social, endereço e contato da Receita</span>
+      </div>
+      <label class="medio"><span class="req">Nome ou razão social</span> <input x-model="nova.nome" required maxlength="300"></label>
+      <label>Nome fantasia <input x-model="nova.nome_fantasia" maxlength="300"></label>
+      <label x-show="novaOnde==='br'">Inscrição municipal <input x-model="nova.inscricao_municipal" maxlength="15"></label>
+      <label>E-mail <input x-model="nova.email" type="email" maxlength="80"></label>
+      <label>Telefone <input x-model="nova.telefone" inputmode="tel" placeholder="DDD + número"></label>
+      <div class="largo grid">
+        {{ endereco_dual('nova.endereco', 'novaOnde') }}
+      </div>
+      <div class="largo linha">
+        <span class="sub">Papéis:</span>
+        <label class="marcar"><input type="checkbox" x-model="nova.tomador"> tomador</label>
+        <label class="marcar"><input type="checkbox" x-model="nova.intermediario"> intermediário</label>
+        <label class="marcar"><input type="checkbox" x-model="nova.destinatario"> destinatário</label>
+        <label class="marcar"><input type="checkbox" x-model="nova.fornecedor"> fornecedor</label>
+      </div>
+      <label class="largo">Observações <input x-model="nova.observacoes" maxlength="2000" placeholder="contato, condições, lembretes"></label>
+      <div class="acoes-bloco largo">
+        <button type="submit" :disabled="!empresaId">{{ icone('plus') }} Cadastrar</button>
+      </div>
+    </form>
+  </details>
+
+  <div class="listagem" x-ref="listagem" tabindex="-1" :aria-busy="carregandoLista">
+  {{ paginacao(nome='cadastros', posicao='superior') }}
+  {% call tabela(['Nome', 'CPF/CNPJ · NIF', 'Papéis', 'Município', 'Última utilização', 'Situação', ''], densa=True, vazio_x='total !== null && !lista.length && !carregandoLista', vazio_msg='Nenhuma empresa cadastrada para este emitente. Emita uma nota, importe do histórico ou cadastre acima.') %}
+    <template x-for="p in lista" :key="p.id">
+      <tr :class="{inativa: !p.ativo, selecionada: editando && editando.id === p.id}">
+        <td><b x-text="p.nome"></b><br><small class="sub" x-text="p.nome_fantasia || ''"></small></td>
+        <td class="mono" x-text="p.documento ? fmtDoc(p.documento) : (p.nif ? 'NIF '+p.nif : '—')"></td>
+        <td><template x-for="r in p.papeis" :key="r"><span class="pill" x-text="r.replace('intermediario','intermediário').replace('destinatario','destinatário')"></span> </template></td>
+        <td x-text="p.codigo_municipio ? (rotuloMunicipio(p.codigo_municipio)) : (p.cidade ? p.cidade+' / '+(p.pais||'') : '—')"></td>
+        <td x-text="p.ultima_utilizacao ? fmtDataHora(p.ultima_utilizacao) : '—'"></td>
+        <td><span class="pill" :class="p.ativo ? 'ok' : ''" x-text="p.ativo ? 'ativa' : 'inativa'"></span><br><small class="sub" x-text="'origem: '+p.origem"></small></td>
+        <td class="acoes-linha"><button type="button" class="btn-icone" aria-label="Editar" title="Editar" @click="abrir(p)">{{ icone('pencil') }}</button></td>
+      </tr>
+    </template>
+  {% endcall %}
+  {{ paginacao(nome='cadastros') }}
+  </div>
+
+  <template x-if="editando">
+  {% call painel_detalhe("editando.nome", fechar_x='editando=null') %}
+    <form class="grid" @submit.prevent="salvar()">
+      {{ identificacao('editando', 'editandoOnde', 'somente números', sem_nif=False) }}
+      <label class="medio"><span class="req">Nome ou razão social</span> <input x-model="editando.nome" required maxlength="300"></label>
+      <label>Nome fantasia <input x-model="editando.nome_fantasia" maxlength="300"></label>
+      <label x-show="editandoOnde==='br'">Inscrição municipal <input x-model="editando.inscricao_municipal" maxlength="15"></label>
+      <label>E-mail <input x-model="editando.email" type="email" maxlength="80"></label>
+      <label>Telefone <input x-model="editando.telefone" inputmode="tel"></label>
+      <div class="largo grid">
+        {{ endereco_dual('editando.endereco', 'editandoOnde') }}
+      </div>
+      <div class="largo linha">
+        <span class="sub">Papéis:</span>
+        <label class="marcar"><input type="checkbox" x-model="editando.tomador"> tomador</label>
+        <label class="marcar"><input type="checkbox" x-model="editando.intermediario"> intermediário</label>
+        <label class="marcar"><input type="checkbox" x-model="editando.destinatario"> destinatário</label>
+        <label class="marcar"><input type="checkbox" x-model="editando.fornecedor"> fornecedor</label>
+      </div>
+      <label class="largo">Observações <input x-model="editando.observacoes" maxlength="2000"></label>
+      <p class="ajuda largo" x-text="'origem: '+editando.origem+(editando.ultima_utilizacao ? ' · última utilização '+fmtDataHora(editando.ultima_utilizacao) : '')+' · a emissão atualiza nome, contato e endereço; observações e papéis ficam'"></p>
+      <div class="acoes-bloco largo">
+        <button type="submit">{{ icone('check') }} Salvar</button>
+        <button type="button" class="secundario perigo" x-show="editando.ativo" @click="desativar()">{{ icone('trash') }} Desativar</button>
+        <button type="button" class="secundario" x-show="!editando.ativo" @click="reativar()">{{ icone('rotate-ccw') }} Reativar</button>
+      </div>
+    </form>
+  {% endcall %}
+  </template>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function pessoas(){
+  const enderecoVazio = () => ({logradouro:'', numero:'', complemento:'', bairro:'', codigo_municipio:'', cep:'', pais:'', codigo_postal:'', cidade:'', estado:''});
+  const pessoaVazia = () => ({documento:'', nif:'', nome:'', nome_fantasia:'', inscricao_municipal:'', email:'', telefone:'', observacoes:'',
+                              tomador:true, intermediario:false, destinatario:false, fornecedor:false, endereco: enderecoVazio()});
+  // formulário → corpo da API: identificação conforme a localização; endereço só se tiver logradouro
+  const corpo = (f, onde) => {
+    const b = JSON.parse(JSON.stringify(f));
+    if (onde === 'br') delete b.nif; else delete b.documento;
+    for (const k of ['nome_fantasia','inscricao_municipal','email','telefone','observacoes']) if (!b[k]) delete b[k];
+    if (b.endereco && b.endereco.logradouro) { for (const k of Object.keys(b.endereco)) if (b.endereco[k] === '') delete b.endereco[k]; if (onde === 'br') delete b.endereco.pais; }
+    else delete b.endereco;
+    for (const k of ['id','empresa_id','chave','papeis','tipo_pessoa','ativo','origem','ultima_utilizacao','criado_em','atualizado_em','tomador_payload']) delete b[k];
+    return b;
+  };
+  return {
+    ...estadoListagem(), empresas: [], empresaId: '', filtro: {q:'', papel:'', inativos:false},
+    nova: pessoaVazia(), novaOnde: 'br', editando: null, editandoOnde: 'br',
+    tarefa: null, importando: false, _timer: null, municipios: {},
+    async iniciar(){
+      try { this.empresas = await api('/api/empresas'); } catch(e){ toast(e.message,'err'); }
+      if (this.empresas.length) this.empresaId = String(this.empresas[0].id);
+      await this.carregar();
+    },
+    async carregar(reiniciar=true){
+      if (!this.empresaId) { ++this._listaVersao; this.lista = []; this.total = 0; this.offset = 0; this.carregandoLista = false; return; }
+      const filtros = {empresa_id:this.empresaId,q:this.filtro.q || '',incluir_inativos:this.filtro.inativos};
+      if (this.filtro.papel) filtros.papel = this.filtro.papel;
+      await consultarListagem(this,'/api/pessoas','itens',!reiniciar && this._consultaLista ? this._consultaLista.filtros : filtros,reiniciar ? 0 : this.offset);
+      for (const p of this.lista) if (p.codigo_municipio && !this.municipios[p.codigo_municipio]) this.rotuloMunicipio(p.codigo_municipio);
+    },
+    async ir(offset,limite){
+      await mudarPaginaListagem(this,offset,limite,this.$refs.listagem);
+      for (const p of this.lista) if (p.codigo_municipio && !this.municipios[p.codigo_municipio]) this.rotuloMunicipio(p.codigo_municipio);
+    },
+    rotuloMunicipio(cod){ const m = this.municipios[cod]; if (m) return m;
+      this.municipios[cod] = cod; municipioPorCodigo(cod).then(r => { this.municipios[cod] = r ? r.rotulo : cod; }); return cod; },
+    async buscarCnpj(alvo){ const cnpj = (alvo.documento||'').replace(/\D/g,''); if (cnpj.length !== 14) return;
+      try { const d = await api('/api/consultas/cnpj/'+cnpj);
+        if (d.razao_social) alvo.nome = d.razao_social; if (d.nome_fantasia) alvo.nome_fantasia = d.nome_fantasia;
+        for (const k of ['email','telefone']) if (d[k] && !alvo[k]) alvo[k] = d[k];
+        preencherEndereco(alvo.endereco, d); if (d.numero) alvo.endereco.numero = d.numero; if (d.complemento) alvo.endereco.complemento = d.complemento;
+        toast('Dados do cartão CNPJ preenchidos'); }
+      catch(e){ toast('Cartão CNPJ: '+e.message,'err'); } },
+    async criar(){
+      try { await api('/api/pessoas?empresa_id='+this.empresaId, {method:'POST', body: corpo(this.nova, this.novaOnde)});
+        toast('Cadastrada'); this.nova = pessoaVazia(); this.novaOnde = 'br'; this.$refs.cadastro.open = false; await this.carregar(); }
+      catch(e){ toast(e.message,'err'); } },
+    abrir(p){ const e = JSON.parse(JSON.stringify(p)); const end = enderecoVazio();
+      for (const k of Object.keys(end)) if (e[k]) end[k] = e[k];
+      e.endereco = end; this.editando = e; this.editandoOnde = e.nif ? 'ext' : 'br'; },
+    async salvar(){
+      try { await api('/api/pessoas/'+this.editando.id, {method:'PUT', body: corpo(this.editando, this.editandoOnde)}); toast('Salvo'); await this.carregar(false); }
+      catch(e){ toast(e.message,'err'); } },
+    async desativar(){
+      if (!(await confirmar({titulo:'Desativar cadastro?', texto:'Ela some dos seletores da emissão; o histórico de notas não muda. Dá para reativar depois.', perigoso:true, rotuloOk:'Desativar'}))) return;
+      try { await api('/api/pessoas/'+this.editando.id, {method:'DELETE'}); this.editando.ativo = false; toast('Desativada'); await this.carregar(false); } catch(e){ toast(e.message,'err'); } },
+    async reativar(){ try { await api('/api/pessoas/'+this.editando.id+'/reativar', {method:'POST'}); this.editando.ativo = true; toast('Reativada'); await this.carregar(false); } catch(e){ toast(e.message,'err'); } },
+    async importar(){
+      if (!(await confirmar({titulo:'Importar do histórico?', texto:'Lê os pedidos de emissão e as notas sincronizadas deste emitente e cria os cadastros que faltam. Pode rodar mais de uma vez sem duplicar.', rotuloOk:'Importar'}))) return;
+      try { const r = await api('/api/pessoas/importar?empresa_id='+this.empresaId, {method:'POST'}); this.importando = true;
+        toast('Importação #'+r.tarefa_id+' na fila do worker'); this.acompanhar(r.tarefa_id); }
+      catch(e){ toast(e.message,'err'); } },
+    acompanhar(id){ clearInterval(this._timer);
+      const ver = async () => { try { this.tarefa = await api('/api/tarefas/'+id); } catch(e){ return; }
+        if (!this.tarefa.ativa) { clearInterval(this._timer); this.importando = false; toast(this.tarefa.status === 'erro' ? 'Importação falhou' : 'Importação concluída', this.tarefa.status === 'erro' ? 'err' : 'ok'); await this.carregar(); } };
+      ver(); this._timer = setInterval(ver, 2000); },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,6 @@
+# Candidata da captura de documentos; mantém as dependências da imagem local em uso.
+# Construir na raiz: docker build -f docker/Dockerfile.documentos -t nfse-plataforma:documentos-20261021 .
+FROM nfse-plataforma:certificado-feedback-20261021
+COPY --chown=app:app plataforma /app/plataforma
+COPY --chown=app:app worker /app/worker
+COPY --chown=app:app alembic /app/alembic

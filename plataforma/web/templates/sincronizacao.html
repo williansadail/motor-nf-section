@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, tabela, paginacao %}
+{% block conteudo %}
+<div x-data="sincronizacao()" x-init="iniciar()" class="sync-pagina">
+  {% call cabecalho_pagina('Atualize os documentos fiscais e os eventos habilitados em cada CNPJ da sua carteira. Acompanhe a execução atual e sincronize um emitente quando necessário.') %}
+    <a class="btn secundario" href="/logs/tarefas">{{ icone('scroll-text') }} Consultar logs</a>
+    <button type="button" @click="disparar('/api/sync')" :disabled="ativa || iniciando">{{ icone('refresh-cw') }} <span x-text="iniciando ? 'Iniciando…' : 'Sincronizar carteira'"></span></button>
+  {% endcall %}
+  <div class="aviso warn" x-show="workerVivo === false" x-cloak role="status">{{ icone('triangle-alert') }}<span>O processamento está indisponível. As tarefas na fila serão executadas quando o serviço voltar.</span></div>
+  <div class="aviso err" x-show="erroAcompanhamento" x-cloak role="alert"><span x-text="erroAcompanhamento"></span><button type="button" class="secundario btn-sm" @click="poll()">Tentar novamente</button></div>
+  <section class="sync-atual bloco" aria-label="Acompanhamento atual" :aria-busy="carregandoAtual">
+    <div class="sync-atual-cab"><h2 x-text="ativa ? 'Em andamento' : 'Última execução'"></h2><span class="pill" x-show="atual" :class="atual?.resumo.classe" x-text="atual?.resumo.rotulo || ''"></span></div>
+    <p class="sub" x-show="carregandoAtual && !atual">Carregando acompanhamento…</p>
+    <p class="sub" x-show="!carregandoAtual && !atual && !erroAcompanhamento" x-cloak>Nenhuma tarefa executada. Sincronize a carteira ou escolha um emitente abaixo.</p>
+    <template x-if="atual"><div>
+      <p class="sync-resumo" role="status" x-text="resumoAtual()"></p>
+      <div class="sync-meta"><span class="sub" x-text="(MAPAS.tarefa_rotulo[atual.tipo] || atual.tipo)+' · #'+atual.id+' · '+fmtDataHora(atual.iniciado_em || atual.criado_em)"></span><a :href="'/logs/tarefas?tarefa='+atual.id">Ver resultado completo</a></div>
+      <details class="sync-andamento" x-show="ativa" :open="ativa">
+        <summary>Detalhes do andamento</summary>
+        <p class="sub" x-show="atual.progresso.empresa_atual" x-text="atual.progresso.empresa_atual"></p>
+        <p class="sub" x-show="atual.progresso.indice" x-text="'Empresas processadas: '+atual.progresso.indice+' de '+atual.progresso.total_empresas"></p>
+        <p class="sub" x-show="atual.progresso.documento_atual" x-text="'Documento: '+atual.progresso.documento_atual"></p>
+        <p class="sub" x-show="atual.progresso.detalhe" x-text="atual.progresso.detalhe"></p>
+        <button type="button" class="secundario perigo btn-sm" @click="cancelar()" :disabled="atual.cancelar_solicitado || cancelando" x-text="atual.cancelar_solicitado ? 'Interrupção solicitada' : 'Interromper execução'"></button>
+        <p class="ajuda">A interrupção ocorre entre lotes. Os dados já obtidos são preservados.</p>
+      </details>
+      <template x-if="resultadosFamilias.length"><details class="sync-resultados" :open="!ativa" x-data="{pgResultados:listagemLocal(resultadosFamilias)}" x-effect="pgResultados.definir(resultadosFamilias)">
+        <summary>Resultados por documento fiscal</summary>
+        <div class="listagem" tabindex="-1">
+          {{ paginacao('pgResultados.total','pgResultados.limite','pgResultados.offset','pgResultados.ir','pgResultados.carregandoLista','resultados','superior','pgResultados.erroLista','pgResultados') }}
+          {% call tabela(['Emitente', 'Documento', 'Resultado', ['Novos XML completos','num'], ['Resumos','num'], ['Eventos','num']]) %}
+            <template x-for="d in pgResultados.lista" :key="d.chave"><tr>
+              <td x-text="d.empresa"></td><td x-text="d.rotulo || rotuloFamilia(d.familia)"></td>
+              <td><span class="pill" :class="estadoFamilia(d).classe" x-text="estadoFamilia(d).rotulo"></span><p class="ajuda" x-show="d.erro" x-text="d.erro"></p><p class="ajuda" x-show="mensagemFamilia(d)" x-text="mensagemFamilia(d)"></p><small class="sub sync-documento" x-show="d.retorno_sefaz" x-text="'Retorno SEFAZ: '+d.retorno_sefaz"></small><small class="sub sync-documento" x-show="d.proxima_consulta_em" x-text="'Próxima consulta: '+fmtDataHora(d.proxima_consulta_em)"></small></td>
+              <td class="num" x-text="d.novas ?? 0"></td><td class="num" x-text="d.resumos ?? 0"></td><td class="num" x-text="d.eventos ?? 0"></td>
+            </tr></template>
+          {% endcall %}
+          {{ paginacao('pgResultados.total','pgResultados.limite','pgResultados.offset','pgResultados.ir','pgResultados.carregandoLista','resultados') }}
+        </div>
+      </details></template>
+    </div></template>
+  </section>
+  <section class="secao-pagina" aria-labelledby="sync-emitentes">
+    <div class="cabecalho-secao"><h2 id="sync-emitentes">Sincronizar por emitente</h2><a href="/empresas">Gerenciar emitentes</a></div>
+    <p class="ajuda">A consulta de NF-e respeita a sequência e o intervalo de cada CNPJ. Quando outro software também consulta essas notas, coordene uma sequência única entre os sistemas. Repetir cliques não antecipa a liberação.</p>
+    <form class="sync-busca" @submit.prevent="buscarEmpresas()">
+      <label>Buscar emitente <input type="search" x-model="buscaEmpresa" maxlength="120" placeholder="Nome ou CNPJ"></label>
+      <button type="submit" class="secundario" :disabled="pgEmpresas.carregandoLista">{{ icone('search') }} Buscar</button>
+      <button type="button" class="link" @click="buscaEmpresa=''; buscarEmpresas()" :disabled="!buscaEmpresa && !pgEmpresas._consultaLista?.filtros.q">Limpar</button>
+    </form>
+    <div class="listagem" x-ref="listagemEmpresas" tabindex="-1" :aria-busy="pgEmpresas.carregandoLista">
+      {{ paginacao('pgEmpresas.total','pgEmpresas.limite','pgEmpresas.offset','irEmpresas','pgEmpresas.carregandoLista','emitentes','superior','pgEmpresas.erroLista','pgEmpresas') }}
+      {% call tabela(['Emitente', 'Documentos controlados', 'Automática', 'Última sincronização', ['NFS-e', 'num'], 'Ação'], vazio_x='pgEmpresas.total !== null && !empresas.length && !pgEmpresas.carregandoLista', vazio_msg='Nenhum emitente encontrado. Busque por outro nome ou CNPJ.') %}
+        <template x-for="e in empresas" :key="e.id"><tr>
+          <td><span x-text="e.razao_social"></span><small class="sub sync-documento" x-text="fmtCnpjSincronizacao(e.cnpj)"></small></td>
+          <td><span x-text="documentosEmpresa(e)"></span>
+            <template x-if="temControleNfe(e)"><div>
+              <span class="pill sync-documento" :class="estadoControleNfe(e.controle_nfe).classe" x-text="estadoControleNfe(e.controle_nfe).rotulo"></span>
+              <p class="ajuda" x-show="e.controle_nfe.mensagem" x-text="e.controle_nfe.mensagem"></p>
+              <small class="sub sync-documento" x-show="e.controle_nfe.proxima_consulta_em" x-text="'Próxima consulta: '+fmtDataHora(e.controle_nfe.proxima_consulta_em)"></small>
+              <small class="sub sync-documento" x-show="e.controle_nfe.codigo_retorno" x-text="'Retorno SEFAZ: '+e.controle_nfe.codigo_retorno"></small>
+              <p class="ajuda" x-show="e.controle_nfe.estado==='revisao'">Revise a configuração da captura e confira o histórico e os arquivos anteriores antes de retomar a consulta. Se houver outro sistema, coordene a sequência entre eles.</p>
+              <p class="ajuda" x-show="e.controle_nfe.sequencia_externa">A posição registrada pela SEFAZ difere da posição local. Isso pode decorrer de um retorno ainda não confirmado ou de captura externa; confira o histórico e os arquivos antes de reconciliar.</p>
+              <p class="ajuda" x-show="e.controle_nfe.aviso_historico" x-text="e.controle_nfe.aviso_historico"></p>
+              <button type="button" class="link sync-documento" @click="atualizarControleNfe(e)" :disabled="atualizandoControlesNfe.includes(e.id) || reconciliandoControlesNfe.includes(e.id)">Atualizar situação NF-e</button>
+              <template x-if="e.controle_nfe.reconciliacao_disponivel===true"><button type="button" class="secundario btn-sm sync-documento" @click="reconciliarControleNfe(e)" :disabled="reconciliandoControlesNfe.includes(e.id) || atualizandoControlesNfe.includes(e.id)">Reconciliar continuidade</button></template>
+              <template x-if="e.controle_nfe.retomada_disponivel===true"><button type="button" class="secundario btn-sm sync-documento" @click="retomarControleNfe(e)" :disabled="reconciliandoControlesNfe.includes(e.id) || atualizandoControlesNfe.includes(e.id)">Retomar após revisão</button></template>
+            </div></template>
+          </td>
+          <td><span class="pill" :class="e.sincronizacao_ativa ? 'ok' : ''" x-text="e.sincronizacao_ativa ? 'Ativa' : 'Pausada'"></span></td>
+          <td><span x-show="!e.ultima_sync" class="sub">Ainda não executada</span><template x-if="e.ultima_sync"><span :class="(e.ultima_sync.familia==='nfe' ? 'pill ' : '')+ultimaSincronizacao(e.ultima_sync).classe" :title="ultimaSincronizacao(e.ultima_sync).titulo" x-text="ultimaSincronizacao(e.ultima_sync).texto"></span></template></td>
+          <td class="num" x-text="e.total_notas.toLocaleString('pt-BR')"></td>
+          <td class="acoes-linha"><button type="button" class="link" @click="disparar('/api/sync/'+e.id)" :disabled="ativa || iniciando || !e.certificado || !familiasEmpresa(e).length || consultaNfeBloqueada(e)" :title="tituloSincronizacao(e)">Sincronizar</button><small class="err sync-documento" x-show="!e.certificado">Certificado pendente</small><button type="button" class="link sync-documento" @click="consultarDocumentos(e)">Consultar NF-e</button></td>
+        </tr></template>
+      {% endcall %}
+      {{ paginacao('pgEmpresas.total','pgEmpresas.limite','pgEmpresas.offset','irEmpresas','pgEmpresas.carregandoLista','emitentes') }}
+    </div>
+  </section>
+  <section class="secao-pagina sync-capturados" x-ref="documentosCapturados" aria-labelledby="sync-capturados">
+    <div class="cabecalho-secao"><h2 id="sync-capturados">Documentos capturados — NF-e</h2><a href="/notas">Consultar NFS-e</a></div>
+    <p class="sub" x-show="!empresaDocumentos">Selecione “Consultar NF-e” na lista de emitentes para visualizar os documentos armazenados daquele CNPJ.</p>
+    <template x-if="empresaDocumentos"><div>
+      <div class="acoes-bloco"><b x-text="empresaDocumentos.nome"></b><button type="button" class="secundario btn-sm" @click="buscarDocumentos()" :disabled="pgDocumentos.carregandoLista">Atualizar</button><button type="button" class="link" @click="limparDocumentos()">Limpar seleção</button></div>
+      <p class="ajuda">O resumo identifica a nota, mas não contém o XML completo. O download disponibiliza o XML recebido na captura.</p>
+      <div class="listagem" x-ref="listagemDocumentos" tabindex="-1" :aria-busy="pgDocumentos.carregandoLista">
+        {{ paginacao('pgDocumentos.total','pgDocumentos.limite','pgDocumentos.offset','irDocumentos','pgDocumentos.carregandoLista','documentos','superior','pgDocumentos.erroLista','pgDocumentos') }}
+        {% call tabela(['NF-e / Chave', 'Emitente', 'Destinatário', 'Emissão', ['Valor','num'], 'Situação', 'Arquivo recebido'], vazio_x='pgDocumentos.total !== null && !pgDocumentos.lista.length && !pgDocumentos.carregandoLista', vazio_msg='Nenhuma NF-e capturada para este emitente.') %}
+          <template x-for="d in pgDocumentos.lista" :key="d.id"><tr>
+            <td><span x-text="d.numero ? 'Nº '+d.numero+(d.serie ? ' · Série '+d.serie : '') : 'Número indisponível no resumo'"></span><small class="sub sync-chave" x-text="d.chave_acesso"></small><small class="sub sync-documento" x-text="d.ambiente==='producao' ? 'Produção' : 'Homologação'"></small></td>
+            <td><span x-text="d.emitente_nome || '—'"></span><small class="sub sync-documento" x-text="d.emitente_documento || ''"></small></td>
+            <td><span x-text="d.destinatario_nome || '—'"></span><small class="sub sync-documento" x-text="d.destinatario_documento || ''"></small></td>
+            <td x-text="fmtDataHora(d.data_emissao)"></td><td class="num" x-text="d.valor_total == null ? '—' : fmtMoeda(d.valor_total)"></td><td x-text="d.situacao || '—'"></td>
+            <td><span class="pill" :class="d.nivel_informacao==='completo' ? 'ok' : 'warn'" x-text="nivelDocumento(d)"></span><template x-for="a in arquivosDocumento(d)" :key="a.id"><a class="sync-documento" :href="a.download_url" download x-text="'Baixar '+(a.rotulo || 'XML recebido')"></a></template></td>
+          </tr></template>
+        {% endcall %}
+        {{ paginacao('pgDocumentos.total','pgDocumentos.limite','pgDocumentos.offset','irDocumentos','pgDocumentos.carregandoLista','documentos') }}
+      </div>
+    </div></template>
+  </section>
+  <details class="sync-ferramentas bloco"><summary>Ferramentas de manutenção</summary>
+    <p class="sub">Use para investigar uma conexão ou reconstruir o índice a partir dos arquivos armazenados.</p>
+    <div class="acoes-bloco"><button type="button" class="secundario" @click="disparar('/api/doctor')" :disabled="ativa || iniciando">{{ icone('stethoscope') }} Verificar conexões</button><button type="button" class="secundario" @click="disparar('/api/reindexar')" :disabled="ativa || iniciando">{{ icone('hard-drive') }} Reconstruir índice</button></div>
+  </details>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ estatico('js/sincronizacao.js') }}"></script>{% endblock %}

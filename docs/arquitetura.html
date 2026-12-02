@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Arquitetura da nfse-plataforma</title>
+<style>
+  @page { size: A4 landscape; margin: 9mm 10mm; }
+  :root { --ink:#111827; --ink2:#4b5563; --ink3:#6b7280; --linha:#9ca3af; --borda:#d1d5db; --fundo:#f9fafb;
+          --azul:#1d4ed8; --azul-s:#dbeafe; --verde:#15803d; --verde-s:#dcfce7; --rosa:#c9214d; --rosa-s:#fdeaf0;
+          --ambar:#b45309; --ambar-s:#fef3c7; --roxo:#6d28d9; --roxo-s:#ede9fe; --cinza-s:#f3f4f6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Segoe UI", Inter, system-ui, sans-serif; color:var(--ink); font-size:11px; }
+  .pagina { width:277mm; height:190mm; page-break-after:always; padding:0; display:flex; flex-direction:column; }
+  .pagina:last-child { page-break-after:auto; }
+  header { display:flex; align-items:baseline; gap:12px; border-bottom:2px solid var(--ink); padding-bottom:4px; margin-bottom:6px; }
+  header h1 { font-size:17px; margin:0; }
+  header .sub { color:var(--ink2); font-size:11px; }
+  header .num { margin-left:auto; color:var(--ink3); font-size:10px; }
+  svg { width:100%; height:auto; display:block; }
+  .legenda { display:grid; grid-template-columns:repeat(2, 1fr); gap:4px 18px; margin-top:6px; font-size:10.5px; color:var(--ink2); line-height:1.35; }
+  .legenda b { color:var(--ink); }
+  .capa { justify-content:center; align-items:flex-start; padding:0 30mm; }
+  .capa h1 { font-size:34px; margin:0 0 6px; letter-spacing:-.02em; }
+  .capa p { font-size:13px; color:var(--ink2); margin:0 0 4px; max-width:190mm; }
+  .capa .sumario { margin-top:22px; columns:2; column-gap:40px; font-size:12px; line-height:1.7; }
+  .capa .sumario div span { display:inline-block; width:22px; color:var(--ink3); }
+  .capa .chave { margin-top:18px; display:grid; grid-template-columns:repeat(4,auto); gap:6px 22px; font-size:11px; color:var(--ink2); align-items:center; }
+  .amostra { display:inline-block; width:26px; height:14px; border:1.5px solid var(--borda); border-radius:3px; vertical-align:middle; margin-right:6px; }
+  /* SVG */
+  text { font-family:"Segoe UI", Inter, system-ui, sans-serif; fill:var(--ink); }
+  .cx rect { fill:#fff; stroke:var(--ink); stroke-width:1.2; rx:5; }
+  .cx .t { font-size:12px; font-weight:600; }
+  .cx .l { font-size:10px; fill:var(--ink2); }
+  .cx.azul rect { fill:var(--azul-s); stroke:var(--azul); } .cx.verde rect { fill:var(--verde-s); stroke:var(--verde); }
+  .cx.rosa rect { fill:var(--rosa-s); stroke:var(--rosa); } .cx.ambar rect { fill:var(--ambar-s); stroke:var(--ambar); }
+  .cx.roxo rect { fill:var(--roxo-s); stroke:var(--roxo); } .cx.cinza rect { fill:var(--cinza-s); stroke:var(--linha); }
+  .cx.ext rect { stroke-dasharray:5 3; }
+  .grupo rect { fill:none; stroke:var(--linha); stroke-width:1; stroke-dasharray:4 3; rx:8; }
+  .grupo text { font-size:10.5px; fill:var(--ink3); font-weight:600; letter-spacing:.04em; text-transform:uppercase; }
+  .seta path { fill:none; stroke:var(--ink2); stroke-width:1.3; marker-end:url(#ponta); }
+  .seta.forte path { stroke:var(--rosa); stroke-width:1.8; marker-end:url(#ponta-rosa); }
+  .seta.fraca path { stroke:var(--linha); stroke-dasharray:4 3; }
+  .seta text { font-size:9.5px; fill:var(--ink2); }
+  .seta.forte text { fill:var(--rosa); font-weight:600; }
+  .nota { font-size:10px; fill:var(--ink3); font-style:italic; }
+  .estado rect { fill:#fff; stroke:var(--ink); stroke-width:1.2; rx:14; }
+  .estado text { font-size:11px; font-weight:600; }
+  .estado.fim rect { stroke-width:2.2; }
+  .er rect.cab { fill:var(--cinza-s); stroke:var(--ink); }
+  .er rect.corpo { fill:#fff; stroke:var(--ink); }
+  .er .nome { font-size:11.5px; font-weight:700; }
+  .er .col { font-size:9.5px; fill:var(--ink2); }
+  .er .pk { font-weight:600; fill:var(--ink); }
+  .er .fk { fill:var(--azul); }
+</style>
+</head>
+<body>
+
+<!-- ===================================================== CAPA -->
+<section class="pagina capa">
+  <h1>nfse-plataforma</h1>
+  <p><b>Diagramas de arquitetura e funcionamento</b> — emissor multi-empresa de NFS-e padrão nacional com buscador integrado (Section Digital).</p>
+  <p>Gerado em 21/09/2026 a partir do código do repositório (commit 7322a10). Cada página é uma visão independente; leia na ordem para ir do geral ao detalhe.</p>
+  <div class="sumario">
+    <div><span>2</span> Implantação: containers, portas, volumes e serviços externos</div>
+    <div><span>3</span> Módulos do código e dependências entre camadas</div>
+    <div><span>4</span> Fluxo de emissão: da tela à NFS-e autorizada</div>
+    <div><span>5</span> Estados de uma solicitação, de um evento e de uma nota</div>
+    <div><span>6</span> Eventos: cancelamento e substituição</div>
+    <div><span>7</span> Sincronização com o ADN (buscador) e tarefas em segundo plano</div>
+    <div><span>8</span> Modelo de dados (tabelas e relações principais)</div>
+    <div><span>9</span> Segurança: sessão, papéis, cofre de certificados e mTLS</div>
+    <div><span>10</span> Fontes oficiais, tabelas geradas e onde são usadas</div>
+    <div><span>11</span> Interface do painel: telas, componentes e chamadas de API</div>
+  </div>
+  <div class="chave">
+    <span><i class="amostra" style="background:#dbeafe;border-color:#1d4ed8"></i>interface / API</span>
+    <span><i class="amostra" style="background:#dcfce7;border-color:#15803d"></i>banco e arquivos</span>
+    <span><i class="amostra" style="background:#fdeaf0;border-color:#c9214d"></i>worker / processamento</span>
+    <span><i class="amostra" style="background:#ede9fe;border-color:#6d28d9"></i>módulo fiscal (sem banco)</span>
+    <span><i class="amostra" style="background:#fef3c7;border-color:#b45309"></i>segurança / segredos</span>
+    <span><i class="amostra" style="border-style:dashed"></i>serviço externo</span>
+    <span>seta cheia: chamada · seta tracejada: leitura/consulta</span>
+    <span>seta vermelha: caminho principal da emissão</span>
+  </div>
+</section>
+
+<!-- ===================================================== 2 IMPLANTAÇÃO -->
+<section class="pagina">
+  <header><h1>2 · Implantação</h1><span class="sub">docker/compose.yml (produção) e compose.dev.yml (desenvolvimento) — um host, quatro containers</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p2" viewBox="0 0 1060 560"></svg>
+  <div class="legenda">
+    <div><b>API</b> — FastAPI em uvicorn com 2 processos; aplica migrações Alembic ao subir; serve o painel (Jinja + Alpine) e as rotas <code>/api/*</code>. Health em <code>/healthz</code>.</div>
+    <div><b>Worker</b> — processo Python com APScheduler; todo trabalho é reivindicado no banco com <code>FOR UPDATE SKIP LOCKED</code>, por isso pode haver mais de uma réplica. Heartbeat a cada 20 s na tabela <code>worker_heartbeat</code>; o healthcheck do Docker lê esse heartbeat.</div>
+    <div><b>Volume /data</b> — <code>storage/</code> (produção) e <code>storage_homolog/</code> guardam XML de DPS, NFS-e, eventos e PDF do DANFSe por CNPJ/chave; <code>vault/</code> guarda os .pfx cifrados. A master key vem de um secret do Docker, nunca do disco ao lado dos blobs.</div>
+    <div><b>Desenvolvimento</b> — projeto <code>nfse-dev</code>: API em 127.0.0.1:8000, Postgres em 127.0.0.1:5433 (bancos <code>nfse</code> e <code>nfse_test</code>), código montado em /app com hot-reload; <code>./scripts/dev.sh test|lint|psql|sh</code>. A stack <code>nfse</code> (8080/5432) é produção.</div>
+  </div>
+</section>
+
+<!-- ===================================================== 3 MÓDULOS -->
+<section class="pagina">
+  <header><h1>3 · Módulos do código</h1><span class="sub">pacote plataforma/ (≈16 600 linhas) + worker/ + scripts/ — as setas mostram quem importa quem</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p3" viewBox="0 0 1060 560"></svg>
+  <div class="legenda">
+    <div><b>Regra de dependência</b>: as camadas só apontam para baixo. <code>fiscal/</code> não importa banco nem FastAPI — recebe dados prontos (payload, Prestador) e devolve XML/PDF/ocorrências; por isso é testável sem infraestrutura e é o maior ativo do projeto.</div>
+    <div><b>emissor/</b> transforma o pedido em DPS e cuida da fila; <b>buscador/</b> traz notas do ADN e mantém o ciclo de vida; <b>core/</b> é infraestrutura compartilhada (config, banco, auth, cofre, storage, tarefas, auditoria, consultas externas).</div>
+    <div><b>api/painel/</b> são os routers usados pela interface (mesmo contrato que uma futura API v1 usaria); <b>web/</b> tem as páginas Jinja, o JS compartilhado (<code>app.js</code>: <code>api()</code>, <code>toast()</code>, diretivas <code>x-moeda</code>, <code>x-cep</code>, <code>x-municipio</code>) e o sprite de ícones.</div>
+    <div><b>Tabelas geradas</b> (<code>nbs.py</code>, <code>tabelas_rtc.py</code>, <code>municipios.py</code>) nunca são editadas à mão: os scripts em <code>scripts/gerar_*.py</code> as produzem a partir de <code>docs/oficial/</code>.</div>
+  </div>
+</section>
+
+<!-- ===================================================== 4 EMISSÃO -->
+<section class="pagina">
+  <header><h1>4 · Fluxo de emissão</h1><span class="sub">da tela ao SEFIN Nacional — a interface só enfileira; quem transmite é o worker</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p4" viewBox="0 0 1060 580"></svg>
+  <div class="legenda">
+    <div><b>Prévia</b> e <b>emissão</b> passam pelas mesmas validações: Pydantic (formato e coerência do payload), <code>fiscal/regras.py</code> (regras de negócio do ANEXO I e da RN RTC, com o código de rejeição do SEFIN que evitam), montagem da DPS e validação no XSD oficial 1.01. Bloqueantes impedem a fila; avisos aparecem na prévia.</div>
+    <div><b>Numeração</b>: <code>dps_sequencial</code> por empresa/série/ambiente, com lock de linha; o número é reservado no worker, nunca reutilizado. <b>Assinatura</b>: XML-DSig enveloped com o e-CNPJ do cofre (canonicalização C14N corrigida para o bug do lxml — rejeição E0714).</div>
+    <div><b>Transmissão</b>: DPS gzip + base64 em JSON, POST <code>/nfse</code> com mTLS. Autorizada: grava <code>emissoes</code>, indexa a nota em <code>nfse</code> pelo mesmo caminho do buscador e salva os XML. Rejeitada: códigos E… ficam em <code>resultado</code>. Sem resposta (timeout): estado <code>reconciliando</code>, e a cada 60 s o worker consulta a chave antes de reenviar — nunca duplica.</div>
+    <div><b>Modo simulado</b> por empresa gera a DPS assinada sem transmitir. <b>DANFSe</b> é gerado sob demanda a partir do XML da NFS-e (NT 008/2026) e cacheado até a situação mudar.</div>
+  </div>
+</section>
+
+<!-- ===================================================== 5 ESTADOS -->
+<section class="pagina">
+  <header><h1>5 · Estados</h1><span class="sub">solicitação de emissão, pedido de evento e situação da nota — o worker só avança estados por lock, nunca por memória</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p5" viewBox="0 0 1060 560"></svg>
+  <div class="legenda">
+    <div><b>Solicitação</b> (<code>solicitacoes_emissao.status</code>): <code>na_fila</code> → <code>processando</code> (reivindicada por um worker) → <code>autorizada</code> / <code>rejeitada</code> / <code>simulada</code>; <code>reconciliando</code> quando o SEFIN não respondeu; <code>erro</code> para falha interna, reprocessável pelo painel. Idempotência por <code>idempotency_key</code>.</div>
+    <div><b>Pedido de evento</b> (<code>pedidos_evento.status</code>): <code>pendente</code> → <code>processando</code> → <code>registrado</code> / <code>rejeitado</code> / <code>reconciliando</code>. Após rejeição, o worker consulta o SEFIN: se o evento já existe (registrado por outro canal), adota-o em vez de falhar.</div>
+    <div><b>Nota</b> (<code>nfse.situacao</code>): <code>autorizada</code> → <code>cancelada</code> (evento 101101) ou <code>substituida</code> (105102, apontando a chave substituta). Quem muda a situação é sempre <code>buscador/ciclo_vida.py</code>, a partir do XML do evento — tanto na emissão própria quanto na sincronização.</div>
+    <div><b>Substituição</b> é uma emissão nova com <code>subst/chSubstda</code>; só depois de autorizada o evento 105102 entra na fila para a nota antiga, nessa ordem, para a operação nunca ficar sem nota válida.</div>
+  </div>
+</section>
+
+<!-- ===================================================== 6 EVENTOS -->
+<section class="pagina">
+  <header><h1>6 · Eventos: cancelamento e substituição</h1><span class="sub">pedRegEvento assinado, SEFIN POST /nfse/{chave}/eventos, ciclo de vida da nota</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p6" viewBox="0 0 1060 560"></svg>
+  <div class="legenda">
+    <div><b>Guardas antes de enfileirar</b> (<code>emissor/eventos.validar</code>): a empresa é a prestadora da nota; situação permite; prazo do município (<code>parametros_municipio</code>, padrão 730 dias); certificado válido; motivo e justificativa dentro das listas e tamanhos (cancelamento 1/2/9, substituição 01–05/99, texto 15–255).</div>
+    <div><b>Ids</b>: pedido <code>PRE</code> + chave (50) + tipo (6) = 59 caracteres; o evento devolvido tem <code>EVT</code> + … + sequencial (3) = 62. A resposta do SEFIN vem como <code>eventoXmlGZipB64</code> e é guardada no storage ao lado da nota.</div>
+    <div><b>Reconciliação</b>: rejeição ou timeout dispara <code>GET /nfse/{chave}/eventos/{tipo}</code>; se o evento existe, é adotado e aplicado à nota. Um job de 30 min também varre eventos órfãos (registrados mas não aplicados).</div>
+    <div><b>Substituição</b>: a validação do evento roda no enfileiramento da emissão substituta (descobrir depois deixaria duas notas válidas). Para MEI/ME-EPP, tomador, competência e valor não podem mudar (E0061).</div>
+  </div>
+</section>
+
+<!-- ===================================================== 7 SINCRONIZAÇÃO -->
+<section class="pagina">
+  <header><h1>7 · Sincronização com o ADN e tarefas de fundo</h1><span class="sub">buscador/ — traz para a carteira as notas emitidas ou recebidas por qualquer canal</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p7" viewBox="0 0 1060 560"></svg>
+  <div class="legenda">
+    <div><b>Cursor por NSU</b>: cada empresa tem um <code>nsu_cursor</code>; o ADN devolve até 50 DF-e por chamada (<code>sync_lote_max</code>). O job <code>sync_auto</code> (60 s) verifica o agendamento configurado e dispara <code>sincronizar_carteira</code>; o painel dispara <code>/api/nfse/sync</code> manualmente.</div>
+    <div><b>Processamento</b>: cada documento passa pelo <code>parser</code> (NFS-e ou evento) e por <code>ciclo_vida.processar_documento</code>, que indexa a nota (<code>nfse</code>, <code>documentos_fiscais</code>), registra o evento (<code>eventos_nfse</code>) e aplica eventos pendentes cuja nota chegou depois. XML sempre vai para o storage; o banco guarda índices e caminhos.</div>
+    <div><b>Tarefas</b> (<code>tarefas</code>): sincronização manual, reindexação e exportação (CSV, ZIP de XML) rodam no worker com progresso e cancelamento gravados na própria linha; o painel acompanha por <code>/api/tarefas</code>.</div>
+    <div><b>Certificados</b>: <code>certificados_a_vencer</code> alimenta o alerta do dashboard (<code>alerta_cert_dias</code>, padrão 30).</div>
+  </div>
+</section>
+
+<!-- ===================================================== 8 DADOS -->
+<section class="pagina">
+  <header><h1>8 · Modelo de dados</h1><span class="sub">23 tabelas em Postgres (Alembic 0001–0004) — aqui as principais, com chaves e relações</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p8" viewBox="0 0 1060 600"></svg>
+  <div class="legenda">
+    <div><b>Escopo por empresa</b>: quase tudo tem <code>empresa_id</code>; usuário com <code>empresa_id</code> nulo (equipe Section) vê tudo, usuário de portal vê só a sua (<code>empresa_autorizada</code>). O <b>payload</b> do pedido fica em JSONB e é a fonte para duplicar e substituir. A tabela <code>pessoas</code> (tomadores, intermediários, destinatários, fornecedores; uma linha por CPF/CNPJ ou NIF com papéis) é alimentada ao enfileirar cada emissão e é o primeiro nível da busca de tomador.</div>
+    <div><b>Não desenhadas</b>: <code>parametros_municipio</code>, <code>monitor_eventos</code>, <code>nsu_cursor</code>, <code>log_sync</code>, <code>worker_heartbeat</code>, <code>configuracoes</code>, <code>notificacoes</code> (outbox ainda sem consumidor), <code>documentos_fiscais</code> (um por XML guardado).</div>
+  </div>
+</section>
+
+<!-- ===================================================== 9 SEGURANÇA -->
+<section class="pagina">
+  <header><h1>9 · Segurança</h1><span class="sub">sessões, papéis, cofre de certificados, mTLS e auditoria</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p9" viewBox="0 0 1060 540"></svg>
+  <div class="legenda">
+    <div><b>Sessão</b>: senha com argon2; login limitado a 5/min (slowapi); o cookie leva só um token aleatório e o banco guarda o SHA-256 dele, com validade de 12 h; logout revoga. Mutação exige o cabeçalho <code>X-Requested-With: fetch</code> (CSRF). Cookies <code>Secure</code> fora do desenvolvimento.</div>
+    <div><b>Cofre</b>: o .pfx entra cifrado com Fernet em <code>vault/</code>; a senha do .pfx fica em blob separado; o banco guarda só a referência (<code>certificados.vault_ref</code>). A master key vem exclusivamente da configuração (env/secret). O mesmo e-CNPJ assina a DPS e faz o mTLS com SEFIN/ADN.</div>
+    <div><b>Papéis</b>: <code>admin</code> e <code>operador</code> (globais) + escopo de empresa; <code>api_keys</code> para integrações (hash no banco). <b>Auditoria</b>: alterações de cadastro gravam antes/depois com usuário e IP.</div>
+  </div>
+</section>
+
+<!-- ===================================================== 10 FONTES -->
+<section class="pagina">
+  <header><h1>10 · Fontes oficiais e tabelas geradas</h1><span class="sub">docs/oficial → scripts/gerar_* → plataforma/fiscal/*.py → regras, seletores da tela e DANFSe</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p10" viewBox="0 0 1060 540"></svg>
+  <div class="legenda">
+    <div><b>XSD 1.01</b> (embarcado) é a autoridade do leiaute em produção; a NT 009 descreve um leiaute futuro (46 campos fora do XSD) ainda sem cronograma — registrado, não implementado.</div>
+    <div><b>Regras</b>: ANEXO I e RN RTC v1.04 viram ocorrências com código (E0235, E0330, E0903, E0932…) em <code>regras.py</code>; as constantes de subitens (obra, incidência) e de IBS/CBS vêm das planilhas.</div>
+    <div><b>Processo de atualização</b>: baixar a fonte nova para <code>docs/oficial/</code>, rodar o gerador no container, rodar a suíte (os testes fixam contagens e códigos-chave), registrar o achado em <code>docs/achados-leiaute.md</code>.</div>
+  </div>
+</section>
+
+<!-- ===================================================== 11 INTERFACE -->
+<section class="pagina">
+  <header><h1>11 · Interface do painel</h1><span class="sub">páginas Jinja com componentes Alpine.js; cada tela conversa só com /api/*</span><span class="num">nfse-plataforma · arquitetura</span></header>
+  <svg id="p11" viewBox="0 0 1060 540"></svg>
+  <div class="legenda">
+    <div><b>Emissão</b> segue a ordem do Emissor Nacional em grupos recolhíveis: informações gerais (IBS/CBS, compra governamental), prestador, tomador/destinatário/intermediário, serviço (NBS, cIndOp, obra, comércio exterior), valores, tributação municipal, federal e IBS/CBS, totais. <code>corpo()</code> achata o formulário no payload; <code>aplicarPedido()</code> faz o inverso (duplicar, substituir).</div>
+    <div><b>Widgets compartilhados</b>: <code>x-moeda</code> (máscara R$), <code>x-cep</code> (ViaCEP → endereço), <code>x-municipio</code> (busca IBGE por nome), macros Jinja <code>identificacao</code> e <code>endereco_dual</code> (Brasil/exterior).</div>
+    <div><b>Estado</b>: a tela lê a fila a cada 3 s enquanto há solicitação ativa e avisa ao mudar; o worker parado aparece no cabeçalho.</div>
+  </div>
+</section>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs = {}, children = []) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const c of children) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  return e;
+}
+function defs(svg) {
+  const d = el('defs');
+  for (const [id, cor] of [['ponta', '#4b5563'], ['ponta-rosa', '#c9214d']]) {
+    const m = el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
+    m.appendChild(el('path', { d: 'M0,0 L10,5 L0,10 z', fill: cor }));
+    d.appendChild(m);
+  }
+  svg.appendChild(d);
+}
+function texto(x, y, s, cls = '', attrs = {}) { return el('text', { x, y, class: cls, ...attrs }, [s]); }
+// caixa com título e linhas; devolve o centro/bordas para ligar setas
+function caixa(svg, x, y, w, h, titulo, linhas = [], cls = '') {
+  const g = el('g', { class: 'cx ' + cls });
+  g.appendChild(el('rect', { x, y, width: w, height: h }));
+  g.appendChild(texto(x + 10, y + 17, titulo, 't'));
+  linhas.forEach((l, i) => g.appendChild(texto(x + 10, y + 32 + i * 12.5, l, 'l')));
+  svg.appendChild(g);
+  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2, l: [x, y + h / 2], r: [x + w, y + h / 2], t: [x + w / 2, y], b: [x + w / 2, y + h] };
+}
+function grupo(svg, x, y, w, h, titulo) {
+  const g = el('g', { class: 'grupo' });
+  g.appendChild(el('rect', { x, y, width: w, height: h }));
+  g.appendChild(texto(x + 10, y + 14, titulo));
+  svg.appendChild(g);
+}
+// seta por pontos [[x,y],...] com rótulo no meio
+function seta(svg, pts, rotulo = '', cls = '', dx = 0, dy = -5) {
+  const g = el('g', { class: 'seta ' + cls });
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0] + ',' + p[1]).join(' ');
+  g.appendChild(el('path', { d }));
+  if (rotulo) {
+    const m = pts[Math.floor((pts.length - 1) / 2)], n = pts[Math.floor((pts.length - 1) / 2) + 1];
+    g.appendChild(texto((m[0] + n[0]) / 2 + dx, (m[1] + n[1]) / 2 + dy, rotulo, '', { 'text-anchor': 'middle' }));
+  }
+  svg.appendChild(g);
+}
+function nota(svg, x, y, s) { svg.appendChild(texto(x, y, s, 'nota')); }
+function estado(svg, x, y, w, nome, fim = false) {
+  const g = el('g', { class: 'estado' + (fim ? ' fim' : '') });
+  g.appendChild(el('rect', { x, y, width: w, height: 28 }));
+  g.appendChild(texto(x + w / 2, y + 18, nome, '', { 'text-anchor': 'middle' }));
+  svg.appendChild(g);
+  return { l: [x, y + 14], r: [x + w, y + 14], t: [x + w / 2, y], b: [x + w / 2, y + 28], cx: x + w / 2, cy: y + 14 };
+}
+function tabela(svg, x, y, w, nome, cols) {
+  const g = el('g', { class: 'er' });
+  const h = 20 + cols.length * 12 + 6;
+  g.appendChild(el('rect', { class: 'corpo', x, y, width: w, height: h, rx: 4 }));
+  g.appendChild(el('rect', { class: 'cab', x, y, width: w, height: 20, rx: 4 }));
+  g.appendChild(texto(x + 8, y + 14, nome, 'nome'));
+  cols.forEach((c, i) => {
+    const t = texto(x + 8, y + 32 + i * 12, c.replace(/^[*>]/, ''), 'col' + (c.startsWith('*') ? ' pk' : c.startsWith('>') ? ' fk' : ''));
+    g.appendChild(t);
+  });
+  svg.appendChild(g);
+  return { x, y, w, h, l: [x, y + h / 2], r: [x + w, y + h / 2], t: [x + w / 2, y], b: [x + w / 2, y + h] };
+}
+
+/* ---------------- 2 implantação */
+(() => {
+  const s = document.getElementById('p2'); if (!s) return; defs(s);
+  grupo(s, 250, 20, 560, 420, 'host (VPS) · docker compose "nfse"');
+  const nav = caixa(s, 30, 60, 170, 70, 'Navegador', ['painel Jinja + Alpine.js', 'https://<domínio>'], 'azul');
+  const caddy = caixa(s, 280, 50, 200, 80, 'caddy (80/443)', ['TLS automático', 'proxy → api:8000', 'headers X-Forwarded-*'], 'azul');
+  const api = caixa(s, 280, 180, 200, 105, 'api', ['uvicorn ×2 workers · FastAPI', 'alembic upgrade head ao subir', 'rotas /api/* e páginas', '/healthz (Docker healthcheck)'], 'azul');
+  const worker = caixa(s, 560, 180, 220, 130, 'worker', ['python -m worker · APScheduler', 'fila_emissao 5 s · eventos 5 s', 'reconciliação 60 s · sync_auto 60 s', 'tarefas 5 s · órfãos 30 min', 'heartbeat 20 s → worker_heartbeat'], 'rosa');
+  const pg = caixa(s, 280, 340, 200, 80, 'postgres 16', ['banco nfse · 23 tabelas', 'volume pgdata', 'SKIP LOCKED nas filas'], 'verde');
+  const vol = caixa(s, 560, 340, 220, 80, 'volume /data', ['storage/ storage_homolog/ (XML, PDF)', 'vault/ (.pfx cifrado, Fernet)', 'por CNPJ/chave'], 'verde');
+  const sec = caixa(s, 560, 60, 220, 60, 'secret nfse_master_key', ['NFSE_MASTER_KEY_FILE', '.env: PG_PASSWORD, NFSE_DOMINIO'], 'ambar');
+  const sefin = caixa(s, 860, 60, 180, 80, 'SEFIN Nacional', ['POST /nfse (DPS gzip+b64)', 'POST /nfse/{chave}/eventos', 'GET eventos · mTLS e-CNPJ'], 'ext');
+  const adn = caixa(s, 860, 170, 180, 70, 'ADN (contribuintes)', ['GET DF-e por NSU', 'lotes de 50 · mTLS'], 'ext');
+  const ext2 = caixa(s, 860, 270, 180, 70, 'apoio ao cadastro', ['ViaCEP (CEP → endereço, IBGE)', 'minhareceita.org (cartão CNPJ)'], 'ext');
+  const dev = caixa(s, 30, 340, 170, 100, 'desenvolvimento', ['compose.dev.yml · projeto nfse-dev', 'api 127.0.0.1:8000 (reload)', 'postgres 127.0.0.1:5433', 'bancos nfse e nfse_test'], 'cinza');
+  seta(s, [nav.r, caddy.l], 'HTTPS');
+  seta(s, [caddy.b, api.t], ':8000');
+  seta(s, [api.b, pg.t], 'SQL (pool 5)', '', 48, 0);
+  seta(s, [worker.b, vol.t], 'grava XML/PDF');
+  seta(s, [[api.r[0], 250], [560, 250]], 'enfileira / consulta', 'fraca', 0, -6);
+  seta(s, [[660, 310], [660, 340]], '');
+  seta(s, [[worker.l[0], 290], [380, 290], [380, 340]], 'reivindica trabalho', '', -95, 22);
+  seta(s, [api.t, [380, 150], [560, 150], [560, 90]], 'lê master key', 'fraca', 90, -6);
+  seta(s, [worker.t, [670, 120]], '', 'fraca');
+  seta(s, [[780, 210], [860, 100]], 'emite / eventos', '', 20, -8);
+  seta(s, [[780, 230], [860, 205]], 'sincroniza', '', 0, -6);
+  seta(s, [[480, 200], [520, 200], [520, 325], [860, 325]], 'consultas de cadastro', 'fraca', 100, 12);
+  seta(s, [[api.l[0], 300], [200, 300], [200, 340]], '', 'fraca');
+  nota(s, 30, 470, 'A API nunca fala com o SEFIN: só valida, monta a prévia e enfileira. O worker é o único que assina e transmite.');
+  nota(s, 30, 486, 'Logs: structlog em JSON, driver json-file (50 MB × 5). Backups: pg_dump só no script de migração (item P1 do checklist).');
+})();
+
+/* ---------------- 3 módulos */
+(() => {
+  const s = document.getElementById('p3'); if (!s) return; defs(s);
+  grupo(s, 20, 20, 1020, 95, 'apresentação');
+  const web = caixa(s, 40, 40, 300, 62, 'web/', ['templates/*.html (Jinja + Alpine) · rotas.py', 'static/app.js · app.css · vendor/ (alpine, lucide)'], 'azul');
+  const api = caixa(s, 380, 40, 640, 62, 'api/painel/  (prefixo /api)', ['auth · empresas · emissao · eventos-emissao · nfse · eventos · consultas · configuracoes · usuarios · auditoria · status', 'api/deps.py: usuario_atual, exige_papel, empresa_autorizada, api_key_atual, get_db, limiter'], 'azul');
+  grupo(s, 20, 135, 1020, 150, 'serviços de domínio');
+  const em = caixa(s, 40, 155, 300, 110, 'emissor/', ['payload.py — PedidoEmissao (Pydantic): pessoas, serviço,', '  valores, tributação, IBS/CBS, substituição', 'fila.py — validar_empresa, prévia, enfileirar, executar,', '  reconciliar · numeracao.py — sequencial com lock', 'eventos.py — fila de cancelamento/substituição'], 'rosa');
+  const bu = caixa(s, 380, 155, 300, 110, 'buscador/', ['coletor.py — sincronizar_empresa/carteira (ADN, NSU)', 'ciclo_vida.py — indexar_nota, registrar/aplicar_evento', 'catalogo.py · busca.py — listagem e filtros do painel', 'exportacao.py — CSV, ZIP de XML · reindex.py'], 'rosa');
+  const co = caixa(s, 720, 155, 300, 110, 'core/', ['config.py (pydantic-settings) · db.py (engine, sessões)', 'auth.py (argon2, sessão) · cofre.py (Fernet, .pfx)', 'storage.py (caminhos em /data) · tarefas.py (SKIP LOCKED)', 'auditoria.py · consultas.py (ViaCEP, CNPJ) · mtls.py', 'modelos/ — SQLAlchemy (cadastro, emissão, fiscal,', '  segurança, operação)'], 'verde');
+  grupo(s, 20, 305, 1020, 165, 'fiscal/  — sem banco, sem FastAPI');
+  const f1 = caixa(s, 40, 325, 235, 125, 'DPS e assinatura', ['dps.py — montar_dps (XML 1.01), Id da DPS', 'assinatura.py — XML-DSig, C14N corrigida', 'validacao.py — XSD oficial (xsd/1.01/)', 'evento.py — pedRegEvento (Ids PRE/EVT)', 'sefin_client.py — HTTP mTLS, gzip+b64'], 'roxo');
+  const f2 = caixa(s, 295, 325, 235, 125, 'regras e leitura', ['regras.py — ANEXO I + RN RTC → ocorrências', '  (E0235, E0330, E0580, E0903, E0932…)', 'parser.py — NFS-e e eventos → dataclasses', 'danfse.py — PDF conforme NT 008 (reportlab)'], 'roxo');
+  const f3 = caixa(s, 550, 325, 235, 125, 'tabelas oficiais', ['servicos_nacionais.py — LC 116', 'nbs.py — 731 itens (Anexo VIII) [gerado]', 'tabelas_rtc.py — cIndOp, CST/cClassTrib,', '  incidência, obra [gerado] · ibscbs.py', 'municipios.py — 5 571 IBGE [gerado]', 'tabelas_federais.py — PIS/COFINS, regEspTrib'], 'roxo');
+  const wk = caixa(s, 805, 325, 215, 125, 'worker/  e  scripts/', ['loop.py — BlockingScheduler + heartbeat', 'jobs/: emissao, eventos, eventos_orfaos,', '  sincronizacao, tarefas · healthcheck.py', 'scripts/: dev.sh, doctor, criar_admin,', '  gerar_nbs, gerar_tabelas_rtc, gerar_municipios'], 'rosa');
+  seta(s, [web.b, [190, 155]], 'fetch /api/*');
+  seta(s, [[500, 102], [500, 155]], '');
+  seta(s, [[700, 102], [700, 155]], '');
+  seta(s, [[900, 102], [900, 155]], '');
+  seta(s, [em.b, [190, 325]], 'monta DPS, regras, assina');
+  seta(s, [[330, 265], [330, 300], [412, 300], [412, 325]], 'parser, ciclo de vida', '', 40, -4);
+  seta(s, [[560, 265], [560, 300], [640, 300], [640, 325]], 'tabelas', '', 40, -4);
+  seta(s, [wk.t, [912, 285], [912, 285]], '', 'fraca');
+  seta(s, [[912, 325], [912, 265]], 'usa emissor, buscador e core', 'fraca', 0, 40);
+  seta(s, [[340, 210], [380, 210]], '', 'fraca');
+  seta(s, [[680, 210], [720, 210]], '', 'fraca');
+  nota(s, 40, 490, 'Dependências: lxml (XML/C14N), cryptography (Fernet, PKCS#12, DSig), reportlab (PDF), SQLAlchemy 2 + psycopg 3, FastAPI/uvicorn, pydantic-settings, structlog, slowapi, APScheduler 3.');
+  nota(s, 40, 506, 'Testes: 203 em pytest (fixtures com Postgres real, SEFIN falso, storage limpo), ruff (E, F, I, B, UP). Tudo roda no container: ./scripts/dev.sh test | lint.');
+})();
+
+/* ---------------- 4 emissão */
+(() => {
+  const s = document.getElementById('p4'); if (!s) return; defs(s);
+  grupo(s, 20, 20, 300, 270, 'painel (navegador) + API');
+  const tela = caixa(s, 40, 45, 260, 70, 'emissao.html', ['formulário na ordem do Emissor Nacional', 'corpo() → payload JSON', 'prévia e emissão'], 'azul');
+  const previa = caixa(s, 40, 135, 260, 60, 'POST /api/emissao/{empresa}/previa', ['XML da DPS com o próximo número', 'pendências + avisos'], 'azul');
+  const emitir = caixa(s, 40, 215, 260, 60, 'POST /api/emissao/{empresa}', ['202 · solicitação #id na fila', 'idempotency_key evita duplicar'], 'azul');
+  grupo(s, 340, 20, 340, 270, 'validação (na prévia e na emissão)');
+  const v1 = caixa(s, 360, 45, 300, 48, 'PedidoEmissao (Pydantic)', ['formato, coerência, CPF/CNPJ/NIF, deduções…'], 'roxo');
+  const v2 = caixa(s, 360, 105, 300, 48, 'fiscal/regras.validar', ['ANEXO I + RN RTC → bloqueantes e avisos'], 'roxo');
+  const v3 = caixa(s, 360, 165, 300, 48, 'emissor/fila.validar_empresa', ['ativa, pode emitir, certificado, IBGE, substituição'], 'rosa');
+  const v4 = caixa(s, 360, 225, 300, 48, 'dps.montar_dps + validacao.validar_xsd', ['XML 1.01 · Id DPS+cLocEmi+tpInsc+CNPJ+série+nº'], 'roxo');
+  const db1 = caixa(s, 700, 130, 200, 60, 'solicitacoes_emissao', ['status = na_fila', 'payload JSONB'], 'verde');
+  grupo(s, 20, 310, 1020, 250, 'worker · fila.executar_pendentes (a cada 5 s, FOR UPDATE SKIP LOCKED)');
+  const w1 = caixa(s, 40, 340, 150, 60, '1 reivindicar', ['processando · worker_id', 'tentativas +1'], 'rosa');
+  const w2 = caixa(s, 210, 340, 150, 60, '2 numerar', ['dps_sequencial (lock)', 'série/ambiente da empresa'], 'rosa');
+  const w3 = caixa(s, 380, 340, 150, 60, '3 montar + XSD', ['DPS em XML', 'grava DPS pendente'], 'roxo');
+  const w4 = caixa(s, 550, 340, 150, 60, '4 assinar', ['cofre → .pfx (Fernet)', 'XML-DSig (assinatura.py)'], 'ambar');
+  const w5 = caixa(s, 720, 340, 150, 60, '5 transmitir', ['gzip + base64 · JSON', 'POST /nfse · mTLS'], 'rosa');
+  const sefin = caixa(s, 890, 340, 130, 60, 'SEFIN', ['autoriza ou rejeita', 'ou não responde'], 'ext');
+  const ok = caixa(s, 40, 440, 300, 95, 'autorizada', ['emissoes (chave, nº NFS-e, XML) · solicitação = autorizada', 'ciclo_vida.indexar_nota → nfse (mesmo caminho do buscador)', 'storage: DPS + NFS-e por CNPJ/chave', 'substituição: enfileira evento 105102 na nota antiga'], 'verde');
+  const rej = caixa(s, 370, 440, 260, 95, 'rejeitada', ['resultado.erros = [{codigo E…, descricao}]', 'definitiva: não reenvia', 'operador corrige e emite de novo', '(ou duplica com os dados)'], 'cinza');
+  const rec = caixa(s, 660, 440, 240, 95, 'reconciliando', ['timeout / resposta ambígua', 'a cada 60 s: consulta a chave/DPS no SEFIN', 'encontrou → autorizada', 'não existe → volta à fila (sem duplicar número)'], 'ambar');
+  const pdf = caixa(s, 920, 440, 120, 95, 'DANFSe', ['GET /api/nfse/{id}/danfse', 'gera do XML (NT 008)', 'cache até mudar', 'a situação'], 'azul');
+  seta(s, [tela.b, previa.t], '', 'forte');
+  seta(s, [previa.b, emitir.t], 'pronta para emitir', 'forte', 0, 6);
+  seta(s, [[300, 80], [340, 80], [340, 69], [360, 69]], 'valida', 'fraca', -12, -6);
+  seta(s, [v1.b, v2.t], '', 'forte'); seta(s, [v2.b, v3.t], '', 'forte'); seta(s, [v3.b, v4.t], '', 'forte');
+  seta(s, [emitir.r, [330, 245], [330, 300], [800, 300], [800, 190]], 'grava', 'forte', 0, -6);
+  seta(s, [[800, 130], [800, 100], [720, 100], [720, 69], [660, 69]], '', 'fraca');
+  seta(s, [db1.b, [800, 250], [115, 250], [115, 340]], 'reivindica', 'forte', -220, -6);
+  seta(s, [w1.r, w2.l], '', 'forte'); seta(s, [w2.r, w3.l], '', 'forte'); seta(s, [w3.r, w4.l], '', 'forte'); seta(s, [w4.r, w5.l], '', 'forte'); seta(s, [w5.r, sefin.l], '', 'forte');
+  seta(s, [[955, 400], [955, 420], [190, 420], [190, 440]], 'autorizada', 'forte', 0, -6);
+  seta(s, [[500, 420], [500, 440]], 'rejeitada', '', 30, -4);
+  seta(s, [[780, 420], [780, 440]], 'sem resposta', '', 40, -4);
+  seta(s, [rec.l, [640, 487], [630, 487]], '', 'fraca');
+  seta(s, [[340, 470], [370, 470]], '', 'fraca');
+  seta(s, [[190, 535], [190, 548], [980, 548], [980, 535]], 'imprimir o DANFSe', 'fraca', 0, -5);
+  nota(s, 700, 60, 'Modo simulado (por empresa): passos 1–4 e status "simulada", sem transmitir.');
+  nota(s, 700, 76, 'Ambiente por empresa: produção ou produção restrita (tpAmb).');
+})();
+
+/* ---------------- 5 estados */
+(() => {
+  const s = document.getElementById('p5'); if (!s) return; defs(s);
+  grupo(s, 20, 20, 1020, 180, 'solicitação de emissão (solicitacoes_emissao.status)');
+  const a = estado(s, 60, 90, 110, 'na_fila'); const b = estado(s, 260, 90, 120, 'processando');
+  const c = estado(s, 470, 45, 120, 'autorizada', true); const d = estado(s, 470, 90, 120, 'rejeitada', true);
+  const e = estado(s, 470, 135, 120, 'simulada', true); const f = estado(s, 680, 90, 130, 'reconciliando'); const g = estado(s, 870, 90, 110, 'erro');
+  seta(s, [a.r, b.l], 'worker reivindica (5 s)');
+  seta(s, [b.r, [430, 104], [430, 59], c.l], 'SEFIN autorizou', '', 0, -6);
+  seta(s, [b.r, d.l], 'SEFIN rejeitou (E…)', '', 0, 12);
+  seta(s, [[380, 104], [430, 104], [430, 149], e.l], 'modo simulado', '', 0, 22);
+  seta(s, [[320, 118], [320, 172], [745, 172], f.b], 'timeout / resposta ambígua', '', 0, 14);
+  seta(s, [f.t, [745, 40], [530, 40], c.t], 'consulta achou a nota (60 s)', '', 0, -6);
+  seta(s, [f.r, g.l], 'não existe → refila', 'fraca', 0, -6);
+  seta(s, [[320, 118], [320, 188], [925, 188], g.b], 'exceção interna', 'fraca', 0, 12);
+  seta(s, [g.t, [925, 28], [115, 28], a.t], 'reprocessar (painel)', 'fraca', 0, -5);
+  grupo(s, 20, 220, 620, 170, 'pedido de evento (pedidos_evento.status)');
+  const p1 = estado(s, 60, 290, 110, 'pendente'); const p2 = estado(s, 240, 290, 120, 'processando');
+  const p3 = estado(s, 440, 245, 130, 'registrado', true); const p4 = estado(s, 440, 335, 130, 'rejeitado', true);
+  seta(s, [p1.r, p2.l], 'worker (5 s)');
+  seta(s, [p2.r, [400, 304], [400, 259], p3.l], 'evento aceito', '', 0, -6);
+  seta(s, [p2.r, [400, 304], [400, 349], p4.l], 'rejeição definitiva', '', 0, 12);
+  seta(s, [[505, 335], [505, 273]], 'GET eventos: já existia → adota', 'fraca', 60, 0);
+  nota(s, 60, 375, 'reconciliando: timeout → consulta GET /nfse/{chave}/eventos/{tipo} antes de reenviar.');
+  grupo(s, 660, 220, 380, 170, 'nota (nfse.situacao)');
+  const n1 = estado(s, 690, 290, 120, 'autorizada'); const n2 = estado(s, 890, 245, 130, 'cancelada', true); const n3 = estado(s, 890, 335, 130, 'substituida', true);
+  seta(s, [n1.r, [850, 304], [850, 259], n2.l], 'evento 101101', '', 0, -6);
+  seta(s, [n1.r, [850, 304], [850, 349], n3.l], 'evento 105102', '', 0, 12);
+  nota(s, 690, 375, 'quem muda: ciclo_vida, a partir do XML do evento.');
+  nota(s, 20, 420, 'Todas as transições do worker acontecem com a linha travada (FOR UPDATE SKIP LOCKED) e ficam registradas em emissao_log com momento, fase e detalhe — é a "linha do tempo" que o painel mostra.');
+  nota(s, 20, 436, 'Números de DPS reservados não são reutilizados; o SEFIN também pode "pular" números de NFS-e (NT 007 §3b) — não é irregularidade.');
+})();
+
+/* ---------------- 6 eventos */
+(() => {
+  const s = document.getElementById('p6'); if (!s) return; defs(s);
+  grupo(s, 20, 20, 330, 250, 'painel · notas.html');
+  const t1 = caixa(s, 40, 45, 290, 60, 'Cancelar', ['POST /api/eventos-emissao/nfse/{id}/cancelar', 'motivo 1 erro · 2 serviço não prestado · 9 outros + texto'], 'azul');
+  const t2 = caixa(s, 40, 125, 290, 60, 'Substituir', ['→ /emissao?substituir={id} (reaproveita o pedido)', 'emissão nova com subst/chSubstda + cMotivo 01–05/99'], 'azul');
+  const t3 = caixa(s, 40, 205, 290, 45, 'GET /api/nfse/{id}/eventos', ['linha do tempo dos eventos da nota'], 'azul');
+  const val = caixa(s, 380, 45, 300, 140, 'emissor/eventos.validar (antes de enfileirar)', ['empresa é a prestadora da nota', 'situação autorizada (não cancelada/substituída)', 'prazo: parametros_municipio ou 730 dias', 'certificado válido no cofre', 'motivo na lista do tipo; justificativa 15–255', 'substituição: chave substituta ≠ própria nota'], 'rosa');
+  const fila = caixa(s, 720, 80, 190, 60, 'pedidos_evento', ['status = pendente', 'tipo 101101 / 105102'], 'verde');
+  grupo(s, 20, 300, 1020, 250, 'worker · eventos.executar_pendentes (5 s) · reconciliar_pendentes (60 s) · eventos_orfaos (30 min)');
+  const e1 = caixa(s, 40, 330, 190, 70, 'montar_pedido', ['pedRegEvento 1.01', 'Id = PRE + chave(50) + tipo(6)', 'cnpj autor, ambiente, motivo'], 'roxo');
+  const e2 = caixa(s, 250, 330, 160, 70, 'assinar', ['e-CNPJ do cofre', 'tag infPedReg'], 'ambar');
+  const e3 = caixa(s, 430, 330, 210, 70, 'SEFIN', ['POST /nfse/{chave}/eventos', 'pedidoRegistroEventoXmlGZipB64', 'resposta: eventoXmlGZipB64'], 'ext');
+  const e4 = caixa(s, 660, 330, 190, 70, 'registrado', ['grava XML do evento (storage)', 'Id EVT…+nSeq(3) = 62', 'resposta no pedido'], 'verde');
+  const e5 = caixa(s, 870, 330, 170, 70, 'ciclo_vida.aplicar_evento', ['nfse.situacao = cancelada', 'ou substituida (+ chave nova)', 'eventos_nfse'], 'rosa');
+  const r1 = caixa(s, 40, 440, 290, 80, 'rejeição ou timeout → reconciliar', ['GET /nfse/{chave}/eventos/{tipo}', 'existe → adota o evento (registrado por outro canal)', 'não existe → rejeitado / volta à fila'], 'ambar');
+  const r2 = caixa(s, 360, 440, 330, 80, 'substituição: ordem obrigatória', ['1. emitir a nota nova (solicitação normal)', '2. autorizada → enfileira 105102 para a nota antiga', '3. worker registra o evento → antiga = substituída', 'MEI/ME-EPP: tomador, competência e vServ iguais (E0061)'], 'cinza');
+  const r3 = caixa(s, 720, 440, 320, 80, 'sincronização também aplica eventos', ['evento cancelado no portal municipal chega pelo ADN', 'parser → registrar_evento → aplicar', 'evento antes da nota: fica pendente até a nota chegar'], 'cinza');
+  seta(s, [t1.r, [360, 75], [380, 75]], '', 'forte');
+  seta(s, [t2.r, [360, 155], [380, 155]], 'valida o evento já na emissão', 'forte', 0, 14);
+  seta(s, [val.r, fila.l], 'enfileira', 'forte');
+  seta(s, [fila.b, [815, 285], [135, 285], [135, 330]], 'reivindica (SKIP LOCKED)', 'forte', -200, -6);
+  seta(s, [e1.r, e2.l], '', 'forte'); seta(s, [e2.r, e3.l], '', 'forte'); seta(s, [e3.r, e4.l], '', 'forte'); seta(s, [e4.r, e5.l], '', 'forte');
+  seta(s, [[535, 400], [535, 420], [185, 420], [185, 440]], 'rejeitou / sem resposta', '', 0, -6);
+  seta(s, [r1.r, [345, 480], [360, 480]], '', 'fraca');
+  nota(s, 720, 175, 'O SEFIN devolve o evento pronto (XML);');
+  nota(s, 720, 191, 'pedido assinado e resposta ficam lado a lado.');
+})();
+
+/* ---------------- 7 sincronização */
+(() => {
+  const s = document.getElementById('p7'); if (!s) return; defs(s);
+  grupo(s, 20, 20, 330, 200, 'disparo');
+  const j1 = caixa(s, 40, 45, 290, 55, 'job sync_auto (60 s)', ['lê o agendamento (configuracoes)', 'dispara quando venceu o intervalo'], 'rosa');
+  const j2 = caixa(s, 40, 115, 290, 45, 'painel: POST /api/nfse/sync[/{empresa}]', ['cria uma tarefa "sync" → worker'], 'azul');
+  const j3 = caixa(s, 40, 170, 290, 40, 'após emissão autorizada', ['a nota já entra pelo mesmo indexar_nota'], 'cinza');
+  const col = caixa(s, 390, 45, 280, 110, 'coletor.sincronizar_carteira', ['para cada empresa com sincronização ativa:', ' sincronizar_empresa(db, empresa)', ' nsu_cursor → ADN GET DF-e (lotes de 50)', ' até não haver mais NSU novo', 'log_sync: início, fim, contagens, erro'], 'rosa');
+  const adn = caixa(s, 720, 45, 300, 60, 'ADN (contribuintes)', ['GET DFe?NSU=… · mTLS com o e-CNPJ da empresa', 'devolve XML gzip+b64 de NFS-e e eventos'], 'ext');
+  const par = caixa(s, 720, 130, 300, 60, 'fiscal/parser.py', ['NFS-e → NfseParsed (prestador, tomador, valores…)', 'evento → EventoParsed (tipo, chave, motivo)'], 'roxo');
+  grupo(s, 20, 250, 1020, 130, 'ciclo_vida.processar_documento — por documento recebido');
+  const c1 = caixa(s, 40, 280, 230, 80, 'nota nova', ['indexar_nota → nfse (índices)', 'documentos_fiscais (caminho do XML)', 'storage: XML por CNPJ/chave'], 'verde');
+  const c2 = caixa(s, 300, 280, 230, 80, 'evento', ['registrar_evento → eventos_nfse', 'aplicar_evento → nfse.situacao', 'cancelada / substituida'], 'verde');
+  const c3 = caixa(s, 560, 280, 230, 80, 'evento sem nota', ['fica pendente', 'aplicar_eventos_pendentes quando', 'a nota chegar (ordem do ADN varia)'], 'ambar');
+  const c4 = caixa(s, 820, 280, 200, 80, 'idempotência', ['chave única em nfse', 'mesmo XML duas vezes = no-op', 'reindexar refaz índices do storage'], 'cinza');
+  grupo(s, 20, 400, 1020, 140, 'tarefas (tabela tarefas) — worker jobs/tarefas.py (5 s)');
+  const t1 = caixa(s, 40, 430, 230, 90, 'sync manual', ['parâmetros: empresa ou carteira', 'progresso: lotes, notas novas', 'cancelar_solicitado respeitado'], 'rosa');
+  const t2 = caixa(s, 300, 430, 230, 90, 'reindexar', ['relê o storage e refaz nfse/', 'documentos_fiscais'], 'rosa');
+  const t3 = caixa(s, 560, 430, 230, 90, 'exportar', ['CSV do catálogo (filtros)', 'ZIP com XML das notas', 'arquivo entregue pelo painel'], 'rosa');
+  const t4 = caixa(s, 820, 430, 200, 90, 'painel', ['GET /api/tarefas · {id}', 'POST /{id}/cancelar', 'progresso/heartbeat na linha'], 'azul');
+  seta(s, [j1.r, [370, 72], [390, 72]], '', 'forte'); seta(s, [j2.r, [370, 137], [390, 137]], '', 'forte');
+  seta(s, [col.r, adn.l], 'por NSU', 'forte'); seta(s, [adn.b, par.t], 'XML', 'forte');
+  seta(s, [par.b, [870, 230], [450, 230], [450, 250]], 'documento parseado', 'forte', 0, -6);
+  seta(s, [[450, 250], [155, 250], [155, 280]], '', 'forte'); seta(s, [[450, 250], [415, 250], [415, 280]], '', 'forte'); seta(s, [[450, 250], [675, 250], [675, 280]], '', 'forte');
+  seta(s, [c3.l, c2.r], '', 'fraca');
+  seta(s, [[120, 230], [120, 250]], '', 'fraca');
+  seta(s, [t4.l, [800, 475], [790, 475]], '', 'fraca');
+})();
+
+/* ---------------- 8 dados */
+(() => {
+  const s = document.getElementById('p8'); if (!s) return; defs(s);
+  const emp = tabela(s, 30, 30, 200, 'empresas', ['*id', 'cnpj, razao_social, regime', 'regime_apuracao_sn, regime_especial', 'codigo_municipio, endereço, IM, informar_im', 'ambiente_emissao, emissao_simulada', 'serie_dps, pode_emitir, sincronizacao_ativa']);
+  const cert = tabela(s, 30, 150, 200, 'certificados', ['*id', '>empresa_id', 'titular, titular_cnpj, validade', 'vault_ref (cofre), status']);
+  const serv = tabela(s, 30, 235, 200, 'servicos_autorizados', ['*id', '>empresa_id', 'codigo_tributacao_nacional', 'codigo_tributacao_municipal, descricao']);
+  const seq = tabela(s, 30, 320, 200, 'dps_sequencial', ['*(empresa_id, serie, ambiente)', 'ultimo_numero (lock de linha)']);
+  const sol = tabela(s, 280, 30, 220, 'solicitacoes_emissao', ['*id', '>empresa_id, >usuario_id, >api_key_id', 'canal, idempotency_key, referencia_externa', 'payload JSONB (PedidoEmissao)', 'status, erro, tentativas, worker_id', '>emissao_id, webhook_url']);
+  const emi = tabela(s, 280, 150, 220, 'emissoes', ['*id', '>empresa_id', 'ambiente, serie_dps, numero_dps, id_dps', 'chave_acesso, numero_nfse', 'xml_dps, xml_nfse (caminhos)', 'resultado JSONB']);
+  const log = tabela(s, 280, 270, 220, 'emissao_log', ['*id', '>solicitacao_id', 'momento, fase, detalhe']);
+  const ped = tabela(s, 280, 340, 220, 'pedidos_evento', ['*id', '>empresa_id, chave_acesso', 'tipo_evento (101101 / 105102)', 'motivo_codigo, motivo_texto', 'status, xml_pedido_path, xml_retorno_path', 'resposta JSONB (chave_substituta…)']);
+  const nf = tabela(s, 550, 30, 230, 'nfse', ['*id, chave_acesso (única)', '>empresa_id', 'numero, situacao, ambiente, origem', 'data_emissao, data_competencia', 'prestador_* · tomador_* · interm_*', 'servico, valores, ISSQN, retenções', 'xml_path, pdf_path, pdf_gerado_em']);
+  const ev = tabela(s, 550, 175, 230, 'eventos_nfse', ['*id', '>nfse_id, chave_acesso', 'tipo_evento, n_seq, id_evento', 'data_evento, detalhe JSONB', 'xml_path, aplicado']);
+  const doc = tabela(s, 550, 270, 230, 'documentos_fiscais', ['*id', '>empresa_id, chave, tipo', 'nsu, caminho do XML, recebido_em']);
+  const tar = tabela(s, 550, 345, 230, 'tarefas', ['*id, tipo, parametros JSONB', 'status, progresso JSONB', 'cancelar_solicitado, worker_id, heartbeat']);
+  const pes = tabela(s, 30, 375, 200, 'pessoas', ['*id, >empresa_id, chave (única)', 'documento | nif, nome, IM, contato', 'endereço · papéis · ativo, origem', 'ultima_utilizacao']);
+  seta(s, [[130, 375], [130, 365]], '', 'fraca');
+  const usu = tabela(s, 830, 30, 200, 'usuarios', ['*id, email (único), nome', 'senha_hash (argon2), papel', '>empresa_id (nulo = equipe)', 'ativo, bloqueado_ate']);
+  const ses = tabela(s, 830, 120, 200, 'sessoes', ['*id, >usuario_id', 'token_hash (SHA-256), expira_em', 'ip, user_agent, revogada']);
+  const key = tabela(s, 830, 195, 200, 'api_keys', ['*id, >empresa_id', 'prefixo, hash, escopo', 'ativa, usada_em']);
+  const aud = tabela(s, 830, 270, 200, 'auditoria', ['*id, >usuario_id, ip', 'entidade, entidade_id, acao', 'antes/depois JSONB, momento']);
+  const hb = tabela(s, 830, 345, 200, 'worker_heartbeat', ['*worker_id, visto_em', 'versao, jobs_ativos JSONB']);
+  seta(s, [[230, 60], [280, 60]], '1 → n', 'fraca', 0, -4);
+  seta(s, [[230, 175], [255, 175], [255, 100], [280, 100]], '', 'fraca');
+  seta(s, [[500, 100], [525, 100], [525, 175], [550, 175]], 'chave', 'fraca', 0, -4);
+  seta(s, [[400, 140], [400, 150]], '', 'fraca');
+  seta(s, [[400, 258], [400, 270]], '', 'fraca');
+  seta(s, [[500, 200], [550, 200]], '', 'fraca');
+  seta(s, [[500, 380], [525, 380], [525, 215], [550, 215]], 'gera', 'fraca', 0, -4);
+  seta(s, [[665, 137], [665, 175]], '1 → n', 'fraca', 22, -4);
+  seta(s, [[780, 60], [830, 60]], '', 'fraca');
+  seta(s, [[930, 105], [930, 120]], '', 'fraca');
+  nota(s, 30, 505, 'Convenções: chave de acesso da NFS-e com 50 dígitos (cMunEmi 7 · ambGer 1 · tpInsc 1 · inscFed 14 · nNFSe 13 · AAMM 4 · codNum 9 · DV 1); Id da DPS com 45; ambiente "producao" | "producao_restrita" | "simulado".');
+  nota(s, 30, 521, 'JSONB é usado onde o formato é do domínio fiscal (payload, resultado, progresso) e muda com as NTs; colunas normais onde o painel filtra e ordena (empresa_id, status, datas, chave).');
+  nota(s, 30, 537, 'Índices: 46 (unicidades e filtros por empresa/status/data). Pendentes do checklist: compostos por empresa nas listagens e índice de expressão em payload→tomador→documento.');
+})();
+
+/* ---------------- 9 segurança */
+(() => {
+  const s = document.getElementById('p9'); if (!s) return; defs(s);
+  grupo(s, 20, 20, 500, 230, 'autenticação e autorização');
+  const l1 = caixa(s, 40, 45, 200, 60, 'POST /api/auth/login', ['5/min por IP (slowapi)', 'argon2 verifica a senha'], 'azul');
+  const l2 = caixa(s, 280, 45, 220, 60, 'sessoes', ['token aleatório → cookie', 'SHA-256(token) no banco · 12 h'], 'ambar');
+  const l3 = caixa(s, 40, 125, 200, 60, 'deps.usuario_atual', ['cookie → hash → sessão viva', 'usuário ativo e não bloqueado'], 'azul');
+  const l4 = caixa(s, 280, 125, 220, 60, 'deps.exige_papel / empresa_autorizada', ['admin | operador', 'empresa_id nulo = vê tudo'], 'ambar');
+  const l5 = caixa(s, 40, 200, 460, 40, 'CSRF e cookies', ['mutações exigem X-Requested-With: fetch · Secure/HttpOnly · sem CORS aberto'], 'cinza');
+  grupo(s, 540, 20, 500, 230, 'cofre de certificados (core/cofre.py)');
+  const c1 = caixa(s, 560, 45, 220, 60, 'upload do .pfx (empresas)', ['inspecionar: titular, CNPJ, validade', 'só e-CNPJ do próprio CNPJ emite'], 'azul');
+  const c2 = caixa(s, 810, 45, 210, 60, 'master key', ['NFSE_MASTER_KEY(_FILE) · secret', 'nunca gerada nem gravada ao lado'], 'ambar');
+  const c3 = caixa(s, 560, 125, 220, 60, 'vault/<ref>.pfx + .senha', ['Fernet(master key) · blobs separados', 'banco guarda só vault_ref'], 'ambar');
+  const c4 = caixa(s, 810, 125, 210, 60, 'uso pelo worker', ['abrir → assinar DPS/evento', 'mTLS SEFIN/ADN (mtls.py)'], 'rosa');
+  const c5 = caixa(s, 560, 200, 460, 40, 'alertas', ['certificados a vencer (alerta_cert_dias = 30) no dashboard · diagnóstico da empresa (doctor)'], 'cinza');
+  grupo(s, 20, 280, 1020, 120, 'rastreabilidade');
+  const a1 = caixa(s, 40, 305, 300, 75, 'auditoria', ['alterações de empresa/usuário: antes e depois', 'usuário, IP, momento', 'GET /api/auditoria'], 'verde');
+  const a2 = caixa(s, 370, 305, 320, 75, 'emissao_log + arquivos', ['cada fase da emissão com detalhe', 'DPS assinada e resposta do SEFIN guardadas', 'XML nunca é editado depois de autorizado'], 'verde');
+  const a3 = caixa(s, 720, 305, 300, 75, 'api_keys (integrações)', ['prefixo + hash no banco', 'escopo por empresa', 'usadas por api_key_atual'], 'ambar');
+  seta(s, [l1.r, l2.l], 'cria', 'forte'); seta(s, [l2.b, [390, 115], [390, 125]], '', 'fraca'); seta(s, [l3.r, l4.l], '', 'forte'); seta(s, [l1.b, l3.t], '', 'fraca');
+  seta(s, [c1.b, c3.t], 'cifra', 'forte'); seta(s, [c2.b, [915, 115], [800, 115], [780, 140]], 'chave', 'fraca', 0, -6); seta(s, [c3.r, c4.l], 'decifra', 'forte', 0, -6);
+  nota(s, 20, 430, 'Pendências do checklist: rotação da master key (recifrar o cofre), pip-audit no CI, cabeçalhos CSP/HSTS no Caddy, papéis por empresa, 2FA para admins, retenção de logs e LGPD.');
+})();
+
+/* ---------------- 10 fontes */
+(() => {
+  const s = document.getElementById('p10'); if (!s) return; defs(s);
+  grupo(s, 20, 20, 300, 480, 'docs/oficial/ (fontes)');
+  const f1 = caixa(s, 40, 45, 260, 55, 'XSD 1.01 (fiscal/xsd/1.01/)', ['DPS, NFS-e, eventos, tipos', 'autoridade do leiaute em produção'], 'roxo');
+  const f2 = caixa(s, 40, 110, 260, 70, 'Anexo VI (RN RTC) v1.01.03 e v1.04.00', ['regras de negócio E…, leiaute RTC', 'aba MUN.INCID (incidência, obra, atvEvento)', 'aba EXPORTACAO (cenários)'], 'cinza');
+  const f3 = caixa(s, 40, 190, 260, 55, 'Anexo VII v1.02.00', ['39 códigos indicadores da operação (cIndOp)'], 'cinza');
+  const f4 = caixa(s, 40, 255, 260, 55, 'Anexo VIII v1.01.00', ['subitem LC 116 × NBS × cIndOp × cClassTrib'], 'cinza');
+  const f5 = caixa(s, 40, 320, 260, 55, 'cst-cclasstrib-ibscbs.csv', ['tabela nacional: 18 CST, 161 classes'], 'cinza');
+  const f6 = caixa(s, 40, 385, 260, 55, 'municipios-ibge.json', ['5 571 municípios (API IBGE)'], 'cinza');
+  const f7 = caixa(s, 40, 450, 260, 40, 'NT 007 · 008 · 009 (PDF + txt)', ['PIS/COFINS, DANFSe, leiaute futuro'], 'cinza');
+  grupo(s, 350, 20, 300, 480, 'scripts/ (geradores, rodam no container)');
+  const g1 = caixa(s, 370, 150, 260, 60, 'gerar_tabelas_rtc.py', ['→ fiscal/tabelas_rtc.py', 'IND_OP, CST, CLASSES, IND_OP_POR_SUBITEM,', 'SUBITENS_* (incidência, obra)'], 'rosa');
+  const g2 = caixa(s, 370, 255, 260, 45, 'gerar_nbs.py', ['→ fiscal/nbs.py (731 itens, por subitem)'], 'rosa');
+  const g3 = caixa(s, 370, 385, 260, 45, 'gerar_municipios.py', ['→ fiscal/municipios.py (nome, UF, busca)'], 'rosa');
+  const g4 = caixa(s, 370, 45, 260, 60, 'escritos à mão', ['fiscal/ibscbs.py (constantes das RN),', 'tabelas_federais.py (PIS/COFINS, regEspTrib),', 'servicos_nacionais.py (LC 116)'], 'roxo');
+  grupo(s, 680, 20, 360, 480, 'onde são usadas');
+  const u1 = caixa(s, 700, 45, 320, 90, 'fiscal/regras.py', ['E0370/E0372 obra · E0234 incidência no tomador', 'E0903 tpOper · E0932 imóvel · E0187 tomador por cIndOp', 'E0316/E0318 NBS · E0330 comExt · E0529 exportação', 'E0900 aviso IBS/CBS'], 'roxo');
+  const u2 = caixa(s, 700, 150, 320, 90, 'tela de emissão (seletores)', ['/api/emissao/ibscbs/tabelas: cIndOp, CST → cClassTrib,', '  tpOper, tpEnteGov, PIS/COFINS, regime especial', '/api/consultas/nbs · /servicos · /municipios', 'sugestão automática de CST/classe/cIndOp'], 'azul');
+  const u3 = caixa(s, 700, 255, 320, 60, 'fiscal/danfse.py', ['nomes de município (tabela IBGE)', 'descrições de enumerações do XML'], 'roxo');
+  const u4 = caixa(s, 700, 330, 320, 60, 'emissor/payload.py e dps.py', ['domínios do XSD (enumerações, tamanhos)', 'ordem dos elementos'], 'roxo');
+  const u5 = caixa(s, 700, 405, 320, 85, 'testes (tests/test_ibscbs, test_municipios,', ['test_conformidade, test_xsd_reais)', 'fixam contagens (39 cIndOp, 18 CST, 161 classes, >5 500', 'municípios) e códigos-chave — mudança de fonte', 'aparece como teste vermelho'], 'verde');
+  seta(s, [f2.r, [340, 145], [370, 165]], '', 'forte'); seta(s, [f3.r, [340, 217], [370, 180]], '', 'forte'); seta(s, [f5.r, [340, 347], [370, 195]], '', 'forte'); seta(s, [f4.r, [340, 282], [370, 185]], '', 'forte');
+  seta(s, [f4.r, [340, 282], [370, 277]], '', 'forte'); seta(s, [f6.r, g3.l], '', 'forte');
+  seta(s, [g1.r, [660, 180], [700, 90]], '', 'forte'); seta(s, [g1.r, [660, 180], [700, 195]], '', 'forte'); seta(s, [g2.r, [660, 277], [700, 210]], '', 'fraca');
+  seta(s, [g3.r, [660, 407], [700, 285]], '', 'forte'); seta(s, [g4.r, [660, 75], [700, 75]], '', 'fraca');
+  seta(s, [[300, 60], [335, 60], [335, 35], [860, 35], [860, 330]], 'XSD valida cada DPS montada', 'fraca', 0, -6);
+  nota(s, 370, 330, 'Regra: nunca editar os módulos gerados; alterar a fonte e regerar.');
+  nota(s, 370, 346, 'Achados e decisões ficam em docs/achados-leiaute.md.');
+})();
+
+/* ---------------- 11 interface */
+(() => {
+  const s = document.getElementById('p11'); if (!s) return; defs(s);
+  grupo(s, 20, 20, 1020, 200, 'páginas (web/templates) — uma função Alpine por página');
+  const p1 = caixa(s, 40, 45, 190, 160, 'dashboard (/)', ['saúde: worker vivo, fila', 'certificados a vencer', 'últimas tarefas', 'GET /api/status', 'GET /api/empresas/certificados/alertas'], 'azul');
+  const p2 = caixa(s, 250, 45, 190, 160, 'empresas', ['certificado → cartão CNPJ → endereço', '(x-cep, x-municipio)', 'serviços autorizados (busca LC 116)', 'numeração da DPS, ambiente', 'diagnóstico (doctor)', '/api/empresas/*'], 'azul');
+  const p3 = caixa(s, 460, 45, 190, 160, 'emissao', ['grupos recolhíveis, ordem do', 'Emissor Nacional', 'prévia · emitir · duplicar', 'substituir (?substituir=id)', 'lista + linha do tempo', '/api/emissao/*, /api/consultas/*'], 'azul');
+  const p4 = caixa(s, 670, 45, 190, 160, 'notas', ['catálogo com filtros e exportação', 'detalhe, XML, DANFSe (PDF)', 'cancelar · substituir', 'eventos da nota', 'sincronizar', '/api/nfse/*, /api/eventos-emissao/*'], 'azul');
+  const p5 = caixa(s, 880, 45, 150, 160, 'configurações', ['usuários e papéis', 'agendamento da sync', 'campos do catálogo', 'auditoria', '/api/usuarios, /api/configuracoes'], 'azul');
+  grupo(s, 20, 240, 1020, 150, 'compartilhado');
+  const c1 = caixa(s, 40, 265, 300, 110, 'static/app.js', ['api(url, {body}) — fetch JSON, 401 → login', 'toast(msg, tipo) · confirmar({...}) modal', 'x-moeda — máscara monetária', 'x-cep — ViaCEP → endereço, foco no número', 'x-municipio — busca IBGE por nome, grava o código'], 'azul');
+  const c2 = caixa(s, 370, 265, 320, 110, 'macros Jinja (_componentes.html, emissao.html)', ['cabecalho_pagina, tabela, pill, painel_detalhe, par', 'identificacao(obj, onde) — CPF/CNPJ | NIF | sem NIF', 'endereco_dual(obj, onde) — Brasil (CEP, IBGE) | exterior', 'icone(nome) — sprite lucide.svg'], 'azul');
+  const c3 = caixa(s, 720, 265, 310, 110, 'app.css (design system)', ['tokens (cores, escala, tipografia Inter)', 'grade .grid com subgrid: rótulo / campo / ajuda', 'details.secao (grupo recolhível com resumo)', '.sugestoes (lista do x-municipio)', 'responsivo até 720 px'], 'azul');
+  grupo(s, 20, 410, 1020, 110, 'ciclo de uma tela de emissão');
+  const f1 = caixa(s, 40, 435, 180, 70, 'iniciar()', ['empresas, tabelas, lista', 'poll a cada 3 s se houver', 'solicitação ativa'], 'cinza');
+  const f2 = caixa(s, 250, 435, 180, 70, 'preencher', ['Buscar na base (tomador)', 'serviço → cTribNac/cTribMun', 'CEP → endereço'], 'cinza');
+  const f3 = caixa(s, 460, 435, 180, 70, 'corpo()', ['formulário → payload', 'apaga vazios, aninha objetos', 'pessoas por localização'], 'cinza');
+  const f4 = caixa(s, 670, 435, 180, 70, 'prévia / emitir', ['XML + pendências + avisos', 'confirmação se produção', 'toast #id na fila'], 'cinza');
+  const f5 = caixa(s, 880, 435, 150, 70, 'aplicarPedido()', ['inverso de corpo():', 'duplicar, substituir'], 'cinza');
+  seta(s, [f1.r, f2.l], '', 'forte'); seta(s, [f2.r, f3.l], '', 'forte'); seta(s, [f3.r, f4.l], '', 'forte'); seta(s, [[850, 490], [870, 490], [870, 520], [640, 520], [640, 510]], '', 'fraca');
+  seta(s, [f5.l, [860, 455], [850, 455]], '', 'fraca');
+  nota(s, 880, 520, 'lista → formulário');
+})();
+</script>
+</body>
+</html>

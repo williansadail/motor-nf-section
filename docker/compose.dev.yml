@@ -1,0 +1,75 @@
+# Desenvolvimento DENTRO do Docker: código do repositório montado em /app,
+# hot-reload da API, worker reiniciado ao salvar, pytest/ruff/alembic no container.
+#   ./scripts/dev.sh up      (= docker compose -f docker/compose.dev.yml up -d --build --wait)
+# Projeto independente da stack de uso (`nfse`: 8080/5432). API em http://127.0.0.1:8000,
+# Postgres em 127.0.0.1:5433 (bancos nfse e nfse_test). Não precisa de --env-file.
+name: nfse-dev
+
+x-dev: &dev
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+    target: dev
+  image: nfse-plataforma:dev
+  working_dir: /app
+  environment:
+    NFSE_DATABASE_URL: postgresql+psycopg://nfse:nfse@postgres:5432/nfse
+    NFSE_DATABASE_URL_TEST: postgresql+psycopg://nfse:nfse@postgres:5432/nfse_test
+    NFSE_MASTER_KEY_FILE: /app/docker/dev/master_key
+    NFSE_DATA_DIR: /data
+    NFSE_COOKIE_SEGURO: "false"
+    NFSE_DOMINIO: localhost
+    NFSE_LOG_NIVEL: DEBUG
+    # bind mount NTFS -> container não propaga inotify: watchfiles/uvicorn em polling
+    WATCHFILES_FORCE_POLLING: "true"
+    WATCHFILES_POLL_DELAY_MS: "1000"
+  volumes:
+    - ..:/app
+    - data:/data
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: nfse
+      POSTGRES_PASSWORD: nfse
+      POSTGRES_DB: nfse
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./dev/init-nfse_test.sql:/docker-entrypoint-initdb.d/10-nfse_test.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nfse -d nfse"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    <<: *dev
+    command: sh -c "alembic upgrade head && exec uvicorn plataforma.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir plataforma"
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  worker:
+    <<: *dev
+    # reinicia o processo ao salvar qualquer .py em plataforma/ ou worker/
+    command: watchfiles --filter python --sigint-timeout 10 "python -m worker" plataforma worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy   # garante que a migração já foi aplicada
+
+volumes:
+  pgdata:
+  data:

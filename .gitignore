@@ -1,0 +1,40 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# dados de execução — nunca versionar (banco, XMLs fiscais, cofre, segredos)
+data/
+storage/
+storage_homolog/
+vault/
+secrets/
+.env
+*.pfx
+*.p12
+*.pem
+*.key
+
+# pacotes de migração (dump + segredos)
+migracao-*/
+
+# chave do cofre do ambiente de desenvolvimento em Docker (gerada por scripts/dev.sh)
+docker/dev/master_key
+
+# frota.sh: apelidos SSH das instâncias (dado operacional, não de código); backups locais
+deploy/parceiros.txt
+deploy/backups/
+
+# Preferências locais de ferramentas; não fazem parte da aplicação.
+**/.claude/
+
+/tests/fixtures/
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz

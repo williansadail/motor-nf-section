@@ -1,0 +1,9 @@
+# Reverte somente o codigo para UI 2.3; mantem schema 0006 e todos os rascunhos.
+# A imagem anterior nao conhece 0006: iniciar uvicorn diretamente, sem alembic.
+# Nao executar downgrade nem remover a tabela de rascunhos.
+services:
+  api:
+    image: nfse-plataforma:rollback-ui-3.1-20261016
+    command: [uvicorn, plataforma.main:app, --host, 0.0.0.0, --port, "8000", --workers, "2", --proxy-headers, --forwarded-allow-ips, "*"]
+  worker:
+    image: nfse-plataforma:rollback-ui-3.1-20261016

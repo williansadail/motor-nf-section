@@ -1,0 +1,67 @@
+# Ambiente exclusivo para aceite humano. Sem worker ou dados reais.
+# O certificado demonstrativo é autoassinado, gerado localmente e sem validade fiscal.
+# docker compose -f docker/compose.ui.yml up -d --wait
+name: nfse-ui
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: nfse
+      POSTGRES_PASSWORD: nfse-ui-teste
+      POSTGRES_DB: nfse_ui
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./ui/init.sql:/docker-entrypoint-initdb.d/10-ui.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U nfse -d nfse_ui"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    image: nfse-plataforma:dev
+    working_dir: /app
+    environment:
+      PYTHONPATH: /app
+      NFSE_DATABASE_URL: postgresql+psycopg://nfse:nfse-ui-teste@postgres:5432/nfse_ui
+      NFSE_DATABASE_URL_TEST: postgresql+psycopg://nfse:nfse-ui-teste@postgres:5432/nfse_ui_test
+      NFSE_MASTER_KEY_FILE: /data/ui_master_key
+      NFSE_DATA_DIR: /data
+      NFSE_COOKIE_SEGURO: "false"
+      NFSE_VERSAO_APLICATIVO: "Section UI C3.2"
+      NFSE_UI_TESTE: "true"
+      # Endereços deliberadamente locais; este ambiente não transmite ao SEFIN/ADN.
+      NFSE_SEFIN_URL_PRODUCAO: http://127.0.0.1:9
+      NFSE_SEFIN_URL_RESTRITA: http://127.0.0.1:9
+      NFSE_ADN_URL_PRODUCAO: http://127.0.0.1:9
+      NFSE_ADN_URL_RESTRITA: http://127.0.0.1:9
+      PYTEST_ADDOPTS: "-o cache_dir=/tmp/pytest_cache"
+      RUFF_CACHE_DIR: /tmp/ruff_cache
+    volumes:
+      # Montar apenas código e testes; nunca .env, secrets/, data/ ou .git da instância.
+      - ../plataforma:/app/plataforma:ro
+      - ../worker:/app/worker:ro
+      - ../scripts:/app/scripts:ro
+      - ../alembic:/app/alembic:ro
+      - ../tests:/app/tests:ro
+      - ../pyproject.toml:/app/pyproject.toml:ro
+      - ../alembic.ini:/app/alembic.ini:ro
+      - ../README.md:/app/README.md:ro
+      - data:/data
+    command: sh -c "python -m scripts.preparar_ui_teste && exec uvicorn plataforma.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "127.0.0.1:8081:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://localhost:8000/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+volumes:
+  pgdata:
+  data:

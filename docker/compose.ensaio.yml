@@ -1,0 +1,15 @@
+# Override para ENSAIAR a restauração de um pacote de migração no mesmo PC,
+# lado a lado com a stack de uso (projeto separado, sem portas públicas):
+#   COMPOSE_PROJECT_NAME=nfse-ensaio COMPOSE_EXTRA=" -f docker/compose.ensaio.yml" ./scripts/restaurar_host.sh <pasta>
+#   docker compose -p nfse-ensaio --env-file .env -f docker/compose.yml -f docker/compose.ensaio.yml down -v
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:8089:8080"
+    volumes: !override
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+  api:
+    environment:
+      NFSE_COOKIE_SEGURO: "false"

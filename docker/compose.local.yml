@@ -1,0 +1,17 @@
+# Override para o PC de teste (rede local, sem certificado público):
+#   docker compose --env-file ../.env -f compose.yml -f compose.local.yml up -d --build
+# Painel em http://<ip-do-pc>:8080
+services:
+  api:
+    environment:
+      NFSE_COOKIE_SEGURO: "false"
+  caddy:
+    ports: !override
+      - "8080:8080"
+    volumes: !override
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"   # acesso local com psql/DBeaver

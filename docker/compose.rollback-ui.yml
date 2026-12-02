@@ -1,0 +1,8 @@
+# Reversao de codigo da entrega UI 1.2 (o banco permanece na revisao 0005).
+# Usar depois de compose.yml e compose.local.yml. Nao executa Alembic antigo.
+services:
+  api:
+    image: nfse-plataforma:rollback-ui-20261016
+    command: uvicorn plataforma.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips '*'
+  worker:
+    image: nfse-plataforma:rollback-ui-20261016

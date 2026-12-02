@@ -1,0 +1,12 @@
+# Reversão exclusiva de código. Não remover volumes nem executar downgrade.
+# A versão anterior usa o mesmo schema 0008 e conserva a proteção NF-e.
+services:
+  api:
+    image: nfse-plataforma:1.1.1-bbff9cb
+    command: uvicorn plataforma.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips '*'
+    environment:
+      NFSE_VERSAO_APLICATIVO: "SectionEmissor 1.1.1"
+  worker:
+    image: nfse-plataforma:1.1.1-bbff9cb
+    environment:
+      NFSE_VERSAO_APLICATIVO: "SectionEmissor 1.1.1"

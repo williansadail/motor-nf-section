@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ titulo }} · NFS-e Section</title>
+<link rel="preload" href="/static/vendor/inter/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ estatico('app.css') }}">
+<script src="/static/vendor/alpine.min.js" defer></script>
+<script src="{{ estatico('js/app.js') }}"></script>
+<script src="{{ estatico('js/listagens.js') }}"></script>
+<script>try{if(localStorage.getItem('nfse.menu')==='recolhido')document.documentElement.classList.add('menu-recolhido')}catch(e){}</script>
+</head>
+{% from "_componentes.html" import icone %}
+<body x-data="shell()" :class="{ 'menu-aberto': menuAberto }" @keydown.escape.window="menuAberto = false">
+<a class="pular" href="#principal">Ir para o conteúdo</a>
+<div class="app">
+  <aside class="sidebar" id="sidebar" aria-label="Navegação principal">
+    <a class="sidebar-marca" href="/">
+      <span class="logo" aria-hidden="true">S</span>
+      <span><b>Section Digital</b><small>Plataforma NFS-e</small></span>
+    </a>
+    <nav class="sidebar-nav">
+      {% for secao, itens in menu %}
+      <div class="nav-secao">
+        <span class="nav-titulo">{{ secao }}</span>
+        {% for m in itens %}
+        <a href="{{ m.href }}" class="nav-item{% if m.chave == menu_pagina %} ativo{% endif %}"{% if m.chave == menu_pagina %} aria-current="page"{% endif %} :title="recolhido ? '{{ m.rotulo }}' : null">{{ icone(m.icone) }}<span>{{ m.rotulo }}</span></a>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-rodape">
+      <div class="usuario">
+        <span class="avatar" aria-hidden="true">{{ usuario.nome[:1]|upper }}</span>
+        <span class="usuario-info"><b>{{ usuario.nome }}</b><small>{{ usuario.papel }}</small></span>
+        <button type="button" class="btn-icone" data-sair aria-label="Sair" title="Sair" onclick="sair()">{{ icone('log-out') }}</button>
+      </div>
+      <small class="versao">{{ versao }}</small>
+    </div>
+  </aside>
+  <div class="sidebar-fundo" @click="menuAberto = false"></div>
+  <div class="principal">
+    <header class="topbar">
+      <button type="button" class="btn-icone so-mobile" @click="menuAberto = !menuAberto" aria-controls="sidebar" :aria-expanded="menuAberto" aria-label="Abrir menu">{{ icone('menu') }}</button>
+      <button type="button" class="btn-icone so-desktop" @click="alternarMenu()" aria-controls="sidebar" :aria-expanded="!recolhido" :aria-label="recolhido ? 'Expandir menu' : 'Recolher menu'" :title="recolhido ? 'Expandir menu' : 'Recolher menu'"><template x-if="!recolhido">{{ icone('panel-left-close') }}</template><template x-if="recolhido">{{ icone('panel-left-open') }}</template></button>
+      <h1>{{ titulo }}</h1>
+      <div class="topbar-acoes">{% block acoes_topo %}{% endblock %}</div>
+    </header>
+    <main class="conteudo" id="principal">
+{% if ui_teste %}
+      <div class="aviso info" role="status">{{ icone('info') }}<span><b>Ambiente de teste · UI.</b> Dados fictícios para avaliação da interface.</span></div>
+{% endif %}
+{% block conteudo %}{% endblock %}
+    </main>
+  </div>
+</div>
+<dialog id="dialogo" class="dialogo" x-data="dialogo()" @cancel.prevent="resolver(null)" @click.self="resolver(null)">
+  <form @submit.prevent="resolver(campo ? valor : true)">
+    <h2 x-text="titulo"></h2>
+    <p class="sub" x-text="texto"></p>
+    <template x-if="campo">
+      <label><span x-text="campo.rotulo"></span><input x-ref="campo" :type="campo.tipo || 'text'" :minlength="campo.minlength || null" x-model="valor" required autocomplete="off"></label>
+    </template>
+    <div class="dialogo-acoes">
+      <button type="button" class="secundario" @click="resolver(null)">Cancelar</button>
+      <button type="submit" :class="perigoso ? 'perigo' : ''" x-text="rotuloOk"></button>
+    </div>
+  </form>
+</dialog>
+<div id="msg" class="toast" role="status" aria-live="polite" hidden></div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

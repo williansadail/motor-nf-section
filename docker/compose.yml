@@ -1,0 +1,98 @@
+# Produção (VPS) e base do estágio de teste no PC do Brasil.
+#   docker compose --env-file ../.env up -d --wait     # puxa NFSE_IMAGE:NFSE_IMAGE_TAG do .env
+#   docker compose --env-file ../.env up -d --build     # constrói local (sem essas variáveis no .env)
+# Estágio local (sem TLS público): acrescente -f compose.local.yml
+# Pacote de instalação dos parceiros (sem código-fonte, só puxa imagem): ver deploy/.
+name: nfse
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+    target: runtime            # o estágio `dev` (docker/compose.dev.yml) é só para desenvolvimento
+  image: ${NFSE_IMAGE:-nfse-plataforma}:${NFSE_IMAGE_TAG:-latest}
+  restart: unless-stopped
+  env_file: ../.env
+  environment:
+    NFSE_DATABASE_URL: postgresql+psycopg://nfse:${PG_PASSWORD}@postgres:5432/nfse
+    NFSE_MASTER_KEY_FILE: /run/secrets/nfse_master_key
+    NFSE_DATA_DIR: /data
+  secrets:
+    - nfse_master_key
+  volumes:
+    - data:/data
+  depends_on:
+    postgres:
+      condition: service_healthy
+  logging:
+    driver: json-file
+    options: { max-size: "50m", max-file: "5" }
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nfse
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+      POSTGRES_DB: nfse
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nfse -d nfse"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+  api:
+    <<: *app
+    command: sh -c "alembic upgrade head && exec uvicorn plataforma.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips '*'"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    <<: *app
+    command: python -m worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "worker.healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      NFSE_DOMINIO: ${NFSE_DOMINIO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  data:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  nfse_master_key:
+    file: ../secrets/nfse_master_key

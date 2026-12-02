@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, tabela, paginacao %}
+{% block conteudo %}
+<div x-data="usuarios()" x-init="carregar()">
+  {{ cabecalho_pagina('Quem acessa o painel e com qual papel. Administradores alteram cadastro, ambiente de emissão e usuários; operadores emitem e consultam.') }}
+
+  <details class="bloco">
+    <summary>{{ icone('plus') }} Novo usuário</summary>
+    <form class="grid" @submit.prevent="criar()">
+      <label>Nome <input x-model="novo.nome" required autocomplete="off"></label>
+      <label>E-mail <input type="email" x-model="novo.email" required autocomplete="off"></label>
+      <label>Senha (mínimo 10) <input type="password" x-model="novo.senha" minlength="10" required autocomplete="new-password"></label>
+      <label>Papel <select x-model="novo.papel"><option value="operador">operador</option><option value="admin">admin</option></select></label>
+      <div class="acoes-bloco largo"><button type="submit">Criar usuário</button></div>
+    </form>
+  </details>
+
+  <form class="filtros bloco grid compacta" @submit.prevent="filtrar()"><label>Buscar usuário <input x-model="buscaLista" placeholder="Nome ou e-mail"></label><div class="filtros-acoes"><button type="submit" :disabled="carregandoLista">{{ icone('search') }} Buscar</button></div></form>
+  <div class="listagem" x-ref="listagem" tabindex="-1" :aria-busy="carregandoLista">
+  {{ paginacao(nome='usuários', posicao='superior') }}
+  {% call tabela(['Nome', 'E-mail', 'Papel', 'Ativo', 'Último acesso', ''], vazio_x='total !== null && !lista.length && !carregandoLista', vazio_msg='Nenhum usuário encontrado.') %}
+    <template x-for="u in lista" :key="u.id">
+      <tr :class="{inativa: !u.ativo}">
+        <td x-text="u.nome"></td><td x-text="u.email"></td>
+        <td><select :value="u.papel" @change="atualizar(u, {papel: $event.target.value})" aria-label="Papel"><option value="operador">operador</option><option value="admin">admin</option></select></td>
+        <td><input type="checkbox" :checked="u.ativo" @change="atualizar(u, {ativo: $event.target.checked})" aria-label="Ativo"></td>
+        <td x-text="fmtDataHora(u.ultimo_login_em) || '—'"></td>
+        <td class="acoes-linha"><button type="button" class="link" @click="redefinir(u)">{{ icone('key-round') }} redefinir senha</button></td>
+      </tr>
+    </template>
+  {% endcall %}
+  {{ paginacao(nome='usuários') }}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function usuarios(){ return {
+  ...estadoListagem(), buscaLista: '', novo: {nome:'', email:'', senha:'', papel:'operador'},
+  carregar(){ return consultarListagem(this,'/api/usuarios','itens',this._consultaLista?.filtros || {},this.offset); },
+  filtrar(){ return consultarListagem(this,'/api/usuarios','itens',this.buscaLista.trim() ? {q:this.buscaLista.trim()} : {},0); },
+  ir(offset,limite){ return mudarPaginaListagem(this,offset,limite,this.$refs.listagem); },
+  async criar(){ try{ await api('/api/usuarios', {method:'POST', body:this.novo}); toast('Usuário criado'); this.novo={nome:'',email:'',senha:'',papel:'operador'}; this.carregar(); }catch(e){ toast(e.message,'err'); } },
+  async atualizar(u, dados){ try{ await api('/api/usuarios/'+u.id, {method:'PUT', body:dados}); toast('Atualizado'); this.carregar(); }catch(e){ toast(e.message,'err'); this.carregar(); } },
+  async redefinir(u){ const s = await pedirCampo({titulo:'Redefinir senha', texto:'Nova senha para '+u.email+'. As sessões atuais serão encerradas.', campo:{rotulo:'Nova senha (mínimo 10 caracteres)', tipo:'password', minlength:10}, rotuloOk:'Redefinir'}); if(!s) return; try{ await api('/api/usuarios/'+u.id, {method:'PUT', body:{nova_senha:s}}); toast('Senha redefinida; sessões encerradas'); }catch(e){ toast(e.message,'err'); } },
+}}
+</script>
+{% endblock %}

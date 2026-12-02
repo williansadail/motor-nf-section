@@ -1,0 +1,489 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, tabela, painel_detalhe, paginacao %}
+{% block conteudo %}
+<div x-data="empresas()" x-init="carregar()">
+  {{ cabecalho_pagina('Cadastro dos emitentes: dados da empresa, certificado e-CNPJ A1 e documentos fiscais controlados.') }}
+
+  <details class="bloco" x-ref="cadastro">
+    <summary>{{ icone('plus') }} Cadastrar emitente</summary>
+    <p class="sub">O certificado e-CNPJ A1 é opcional aqui: sem ele a empresa é cadastrada com o certificado pendente — não sincroniza nem emite até você enviá-lo (agora ou depois, pela edição).</p>
+
+    <div class="aninhado">
+      <p class="descricao"><span class="passo">1</span> <b>Certificado e-CNPJ A1</b> <span class="sub">(opcional)</span> — se enviar agora, os dados abaixo vêm preenchidos e a empresa já sai apta a emitir. O arquivo fica só no navegador até você salvar.</p>
+      <form class="grid" @submit.prevent="inspecionar()">
+        <label>Arquivo .pfx/.p12
+          <input type="file" x-ref="certNovoArquivo" accept=".pfx,.p12" @change="alterarCertificado('nova','arquivo',$event.target.files[0]); inspecionar('nova')">
+        </label>
+        <label>Senha do certificado
+          <input type="password" :value="cert.senha" @input="alterarCertificado('nova','senha',$event.target.value)" @input.debounce.500ms="inspecionar('nova')" autocomplete="off">
+          <span class="ajuda">a leitura começa ao informar o arquivo e a senha</span>
+        </label>
+        <template x-if="cert.lido && cert.lido.e_cnpj">
+          <div class="campo medio" role="status" aria-live="polite">
+            <span class="ajuda" style="grid-row:1">Certificado reconhecido</span>
+            <div class="ajuda" style="grid-row:2 / 4;overflow-wrap:anywhere">
+              <span x-text="cert.lido.razao_social || cert.lido.titular"></span><br>
+              <span x-text="'CNPJ '+fmtCnpjCadastro(cert.lido.cnpj)"></span><br>
+              <span x-text="(cert.lido.vencido ? 'Vencido em ' : 'Válido até ')+fmtData(cert.lido.validade)"></span>
+            </div>
+          </div>
+        </template>
+        <div class="acoes-bloco largo">
+          <button type="submit" class="secundario" :disabled="!cert.arquivo || !cert.senha || cert.ocupado">
+            {{ icone('search') }} Ler o certificado
+          </button>
+          <span class="sub" x-show="cert.ocupado">lendo…</span>
+        </div>
+      </form>
+      <p class="ajuda" role="status" aria-live="polite" :class="{'alerta': cert.erro}" x-text="cert.erro || cert.aviso"></p>
+      <template x-if="cert.lido">
+        <div>
+          <p class="ajuda alerta" x-show="cert.lido.vencido">Certificado VENCIDO. Dá para cadastrar, mas não sincroniza nem emite até substituir.</p>
+          <p class="ajuda alerta" x-show="!cert.lido.e_cnpj">O certificado não é um e-CNPJ (documento com 14 caracteres). Só e-CNPJ A1 emite NFS-e.</p>
+          <p class="ajuda alerta" x-show="cert.lido.empresa_existente" x-text="cert.lido.empresa_existente ? ('Este CNPJ já está cadastrado como '+cert.lido.empresa_existente.razao_social+'. Use a edição para substituir o certificado.') : ''"></p>
+        </div>
+      </template>
+    </div>
+
+    <div class="aninhado mt-3">
+      <p class="descricao"><span class="passo">2</span> <b>Dados do emitente</b></p>
+      <form class="grid" @submit.prevent="criar()">
+        <label><span class="req">CNPJ</span> <input x-model="nova.cnpj" required inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="18" :readonly="!!(cert.lido && cert.lido.cnpj)">
+          <span class="ajuda" x-text="(cert.lido && cert.lido.cnpj) ? 'do certificado' : 'sem certificado agora: informe os 14 caracteres do CNPJ'"></span></label>
+        <label class="largo"><span class="req">Razão social</span> <input x-model="nova.razao_social" required></label>
+        <div class="acoes-bloco largo">
+          <button type="button" class="secundario" @click="buscarCnpj('nova')" :disabled="consulta.ocupado || !cnpjCadastroValido(nova.cnpj)">
+            {{ icone('download') }} Preencher pelo cartão CNPJ
+          </button>
+          <span class="ajuda">cartão CNPJ: disponível para CNPJ numérico; telefone e e-mail só se estiverem vazios</span>
+          <span class="sub" x-text="consulta.aviso"></span>
+        </div>
+
+        <label>CEP <input x-model="nova.cep" x-cep="nova" inputmode="numeric" maxlength="9">
+          <span class="ajuda">preenche logradouro, bairro e município</span></label>
+        <label class="medio">Logradouro <input x-model="nova.logradouro"></label>
+        <label>Número <input x-model="nova.numero"></label>
+        <label>Complemento <input x-model="nova.complemento"></label>
+        <label>Bairro <input x-model="nova.bairro"></label>
+        <label class="medio">Município (IBGE) <input x-municipio="nova.codigo_municipio" @municipio-escolhido="nova.municipio=$event.detail.nome; nova.uf=$event.detail.uf" placeholder="nome da cidade ou código IBGE"><span class="ajuda">pesquise pelo nome; obrigatório para emitir</span></label>
+        <label>Município / UF <input :value="[nova.municipio, nova.uf].filter(Boolean).join(' / ')" readonly><span class="ajuda">gravados a partir do CEP ou da escolha</span></label>
+
+        <label>Regime <select x-model="nova.regime"><option value="mei">MEI</option><option value="simples">Simples Nacional</option><option value="presumido">Lucro Presumido</option><option value="real">Lucro Real</option></select></label>
+        <label>Modo de acesso <select x-model="nova.modo_acesso"><option value="certificado_proprio">certificado da própria empresa</option><option value="procuracao_escritorio">procuração (certificado do escritório)</option></select></label>
+        <label>Telefone <input x-model="nova.telefone" placeholder="DDD + número" inputmode="tel"><span class="ajuda">sai na NFS-e</span></label>
+        <label>E-mail <input x-model="nova.email" type="email"><span class="ajuda">sai na NFS-e</span></label>
+        <fieldset class="largo documentos-controlados">
+          <legend>Documentos fiscais controlados</legend>
+          <p class="ajuda">Selecione os documentos acompanhados pelo Sincronizador de Documentos Fiscais.</p>
+          <div class="documentos-opcoes">
+            <template x-for="tipo in tiposDocumentos(nova)" :key="tipo.codigo">
+              <label class="marcar"><input type="checkbox" :value="tipo.codigo" x-model="nova.documentos_controlados" :disabled="!tipo.disponivel"><span x-text="tipo.rotulo"></span><small class="sub" x-show="!tipo.disponivel">em breve</small></label>
+            </template>
+          </div>
+          <p class="ajuda" x-show="!nova.documentos_controlados.length">Nenhum documento selecionado: este CNPJ não terá documentos capturados.</p>
+        </fieldset>
+        <div class="acoes-bloco largo">
+          <button type="submit" :disabled="cert.ocupado || !cnpjCadastroValido(nova.cnpj)">
+            {{ icone('key-round') }} <span x-text="cert.arquivo ? 'Salvar empresa e guardar o certificado' : 'Cadastrar emitente'"></span>
+          </button>
+          <span class="ajuda" x-show="!cert.arquivo">sem certificado: fica com status "pendente de certificado" até você enviá-lo</span>
+        </div>
+      </form>
+    </div>
+  </details>
+
+  <form class="filtros bloco grid compacta" @submit.prevent="filtrar()"><label>Buscar emitente <input x-model="buscaLista" placeholder="Razão social ou CNPJ"></label><div class="filtros-acoes"><button type="submit" :disabled="carregandoLista">{{ icone('search') }} Buscar</button></div></form>
+  <div class="listagem" x-ref="listagem" tabindex="-1" :aria-busy="carregandoLista">
+  {{ paginacao(nome='emitentes', posicao='superior') }}
+  {% call tabela(['Emitente', 'CNPJ', 'Regime', 'Certificado', 'Sincronização', 'Emissão', ['NFS-e', 'num'], ''], vazio_x='total !== null && !lista.length && !carregandoLista', vazio_msg='Nenhum emitente encontrado.') %}
+    <template x-for="e in lista" :key="e.id">
+      <tr :class="{inativa: !e.ativo, selecionada: editando && editando.id === e.id}">
+        <td><b x-text="e.razao_social"></b><br><small class="sub" x-text="(e.municipio||'')+(e.uf?'/'+e.uf:'')"></small></td>
+        <td class="mono" x-text="fmtCnpjCadastro(e.cnpj)"></td>
+        <td x-text="e.regime || '—'"></td>
+        <td>
+          <template x-if="!e.certificado"><span class="pill err">pendente</span></template>
+          <template x-if="e.certificado && e.certificado.vencido"><span class="pill err">vencido — substituir</span></template>
+          <template x-if="e.certificado && !e.certificado.vencido && e.certificado.alerta"><span class="pill warn" x-text="'vence em '+e.certificado.dias_para_vencer+' d'"></span></template>
+          <template x-if="e.certificado && !e.certificado.vencido && !e.certificado.alerta"><span class="pill ok" x-text="'A1 ok · '+fmtData(e.certificado.validade)"></span></template>
+          <br><small class="sub" x-text="e.certificado ? (e.certificado.uso==='consulta_e_emissao' ? 'próprio (emite)' : 'procuração (só consulta)') : ''"></small>
+        </td>
+        <td>
+          <small class="sub sync-documento" x-text="(e.documentos_controlados || ['nfse']).map(c=>c==='nfse'?'NFS-e':c==='nfe'?'NF-e':c.toUpperCase()).join(' · ') || 'Nenhum documento selecionado'"></small>
+          <template x-if="!e.ultima_sync"><span class="pill" x-text="e.sincronizacao_ativa ? 'nunca sincronizado' : 'pausada'"></span></template>
+          <template x-if="e.ultima_sync && e.ultima_sync.familia!=='nfe' && e.ultima_sync.sucesso"><span class="pill ok" x-text="'+'+e.ultima_sync.notas_novas+' · '+fmtDataHora(e.ultima_sync.fim)"></span></template>
+          <template x-if="e.ultima_sync && e.ultima_sync.familia!=='nfe' && !e.ultima_sync.sucesso"><span class="pill err" :title="e.ultima_sync.erro">falhou</span></template>
+          <template x-if="e.ultima_sync?.familia==='nfe'"><span class="pill" :class="resumoSyncNfe(e.ultima_sync).classe" :title="resumoSyncNfe(e.ultima_sync).titulo" x-text="resumoSyncNfe(e.ultima_sync).texto"></span></template>
+        </td>
+        <td>
+          <template x-if="e.pode_emitir"><span class="pill" :class="e.ambiente_emissao==='producao' ? 'err' : 'info'" x-text="e.ambiente_emissao==='producao' ? 'produção' : 'restrita'"></span></template>
+          <template x-if="!e.pode_emitir"><span class="pill">desabilitada</span></template>
+          <small x-show="e.emissao_simulada" class="sub"> simulada</small>
+        </td>
+        <td class="num" x-text="e.total_notas.toLocaleString('pt-BR')"></td>
+        <td class="acoes-linha">
+          <button type="button" class="btn-icone" aria-label="Editar" title="Editar" @click="abrir(e)">{{ icone('pencil') }}</button>
+        </td>
+      </tr>
+    </template>
+  {% endcall %}
+  {{ paginacao(nome='emitentes') }}
+  </div>
+  <template x-if="editando">
+  {% call painel_detalhe("editando.razao_social+' — '+fmtCnpjCadastro(editando.cnpj)", fechar_x='editando=null') %}
+    <form class="grid" @submit.prevent="salvar()">
+      <label class="largo">Razão social <input x-model="editando.razao_social"></label>
+      <div class="acoes-bloco largo">
+        <button type="button" class="secundario" @click="buscarCnpj('editando')" :disabled="consulta.ocupado">
+          {{ icone('download') }} Atualizar pelo cartão CNPJ
+        </button>
+        <span class="ajuda">cartão CNPJ: disponível para CNPJ numérico; telefone e e-mail só se estiverem vazios</span>
+        <span class="sub" x-text="consulta.aviso"></span>
+      </div>
+
+      <label>CEP <input x-model="editando.cep" x-cep="editando" inputmode="numeric" maxlength="9"><span class="ajuda">preenche logradouro, bairro e município</span></label>
+      <label class="medio">Logradouro <input x-model="editando.logradouro"></label>
+      <label>Número <input x-model="editando.numero"></label>
+      <label>Complemento <input x-model="editando.complemento"></label>
+      <label>Bairro <input x-model="editando.bairro"></label>
+      <label class="medio">Município (IBGE) <input x-municipio="editando.codigo_municipio" @municipio-escolhido="editando.municipio=$event.detail.nome; editando.uf=$event.detail.uf" placeholder="nome da cidade ou código IBGE"><span class="ajuda">7 dígitos na DPS; obrigatório para emitir</span></label>
+      <label>Município / UF <input :value="[editando.municipio, editando.uf].filter(Boolean).join(' / ')" readonly><span class="ajuda">gravados a partir do CEP ou da escolha</span></label>
+
+      <label>Regime <select x-model="editando.regime"><option value="mei">MEI</option><option value="simples">Simples Nacional</option><option value="presumido">Lucro Presumido</option><option value="real">Lucro Real</option></select></label>
+      <label x-show="editando.regime==='simples'">Apuração no SN (regApTribSN) <select x-model="editando.regime_apuracao_sn"><option value="1">1 — federais e ISS pelo SN</option><option value="2">2 — federais pelo SN, ISS fora (sublimite)</option><option value="3">3 — federais e ISS fora do SN</option></select></label>
+      <label>Regime especial (regEspTrib) <select x-model="editando.regime_especial"><option value="0">0 — nenhum</option><option value="1">1 — ato cooperado</option><option value="2">2 — estimativa</option><option value="3">3 — microempresa municipal</option><option value="4">4 — notário ou registrador</option><option value="5">5 — profissional autônomo</option><option value="6">6 — sociedade de profissionais</option><option value="9">9 — outros (BH: Proemp)</option></select></label>
+      <label>Telefone <input x-model="editando.telefone" placeholder="DDD + número" inputmode="tel"><span class="ajuda">prest/fone na DPS</span></label>
+      <label>E-mail <input x-model="editando.email" type="email"><span class="ajuda">prest/email na DPS</span></label>
+      <label>Modo de acesso <select x-model="editando.modo_acesso"><option value="certificado_proprio">certificado próprio</option><option value="procuracao_escritorio">procuração</option></select></label>
+      <label>Sincronização <select x-model="editando.sincronizacao_ativa"><option :value="true">ativa</option><option :value="false">pausada</option></select></label>
+      <fieldset class="largo documentos-controlados">
+        <legend>Documentos fiscais controlados</legend>
+        <p class="ajuda">Selecione os documentos acompanhados pelo Sincronizador de Documentos Fiscais.</p>
+        <div class="documentos-opcoes">
+          <template x-for="tipo in tiposDocumentos(editando)" :key="tipo.codigo">
+            <label class="marcar"><input type="checkbox" :value="tipo.codigo" x-model="editando.documentos_controlados" :disabled="!tipo.disponivel"><span x-text="tipo.rotulo"></span><small class="sub" x-show="!tipo.disponivel">em breve</small></label>
+          </template>
+        </div>
+        <p class="ajuda" x-show="!editando.documentos_controlados.length">Nenhum documento selecionado: este CNPJ não terá documentos capturados.</p>
+      </fieldset>
+      <label>Inscrição municipal <input x-model="editando.inscricao_municipal"><span class="ajuda">guardada no cadastro</span></label>
+      <label>Informar IM na DPS <select x-model="editando.informar_im"><option :value="false">não (padrão)</option><option :value="true">sim</option></select><span class="ajuda" :class="editando.informar_im===true||editando.informar_im==='true' ? 'alerta' : ''">só ligue se o município registra informações complementares no CNC NFS-e; caso contrário o SEFIN recusa com E0120</span></label>
+      <label>Série da DPS <input x-model="editando.serie_dps" maxlength="5" inputmode="numeric"></label>
+      <label>Emissão <select x-model="editando.pode_emitir"><option :value="false">desabilitada</option><option :value="true">habilitada</option></select></label>
+      <label>Modo simulado <select x-model="editando.emissao_simulada"><option :value="false">não</option><option :value="true">sim (gera a DPS sem transmitir)</option></select></label>
+      <div class="acoes-bloco largo">
+        <button type="submit" :disabled="certEdicao.ocupado || !cnpjCadastroValido(editando.cnpj)">Salvar</button>
+        {% if usuario.papel == "admin" %}
+        <button type="button" class="secundario" @click="trocarAmbiente()">{{ icone('shield-check') }} <span x-text="'Ambiente: '+editando.ambiente_emissao.replace('_',' ')+' — trocar'"></span></button>
+        <span class="espaco"></span>
+        <button type="button" class="secundario perigo" @click="desativar()">{{ icone('trash') }} Desativar empresa</button>
+        {% endif %}
+      </div>
+    </form>
+
+    <div class="subsecao">
+      <h3>{{ icone('key-round') }} Certificado e-CNPJ A1</h3>
+      <p class="sub">A leitura preenche razão social, município e UF quando constarem no certificado do próprio emitente. Confira os dados acima e clique em Salvar para gravar o cadastro.</p>
+      <form class="grid" @submit.prevent="enviarCert(editando)">
+        <label>Arquivo .pfx/.p12 <input type="file" x-ref="certEdicaoArquivo" accept=".pfx,.p12" @change="alterarCertificado('editando','arquivo',$event.target.files[0]); inspecionar('editando')"></label>
+        <label>Senha <input type="password" :value="certEdicao.senha" @input="alterarCertificado('editando','senha',$event.target.value)" @input.debounce.500ms="inspecionar('editando')" autocomplete="off"></label>
+        <label>Validade <input :value="certEdicao.lido ? fmtData(certEdicao.lido.validade)+(certEdicao.lido.vencido?' (VENCIDO)':'') : ''" readonly></label>
+        <label>Titular <input :value="certEdicao.lido ? certEdicao.lido.titular : ''" readonly></label>
+        <div class="acoes-bloco largo">
+          <button type="button" class="secundario" @click="inspecionar('editando')" :disabled="certEdicao.ocupado || !certEdicao.arquivo || !certEdicao.senha">Ler o certificado</button>
+          <button type="submit" class="secundario" :disabled="certEdicao.ocupado || !certEdicao.arquivo || !certEdicao.senha">Enviar ou substituir no cofre</button>
+        </div>
+      </form>
+      <p class="ajuda" role="status" aria-live="polite" :class="{'alerta': certEdicao.erro}" x-text="certEdicao.erro || certEdicao.aviso"></p>
+    </div>
+
+    <div class="subsecao">
+      <h3>{{ icone('file-text') }} Serviços autorizados (LC 116, cTribNac)</h3>
+      <p class="sub">Digite o código ou parte do nome; as opções aparecem ao lado para seleção. Os dois últimos dígitos são o desdobramento nacional — confira o do serviço da empresa.</p>
+      <form class="grid" @submit.prevent="addServico()">
+        <label>Código ou nome do serviço
+          <input x-model="servico.busca" @input.debounce.250ms="buscarServicos()" @focus="buscarServicos()"
+                 placeholder="ex.: 1503, locação cofres" aria-label="Buscar serviço da LC 116">
+          <span class="ajuda">busca na LC 116</span>
+        </label>
+        <label class="medio">Opções encontradas
+          <select size="1" @change="escolherServico($event.target.value)" :disabled="!sugestoes.length">
+            <option value="" x-text="sugestoes.length ? ('— '+sugestoes.length+' subitem(ns) —') : '— digite para buscar —'"></option>
+            <template x-for="s in sugestoes" :key="s.subitem">
+              <option :value="s.subitem" x-text="s.subitem_formatado+' — '+s.descricao.slice(0,110)"></option>
+            </template>
+          </select>
+          <span class="ajuda">selecionar preenche código e descrição</span>
+        </label>
+        <label><span class="req">cTribNac</span>
+          <input x-model="servico.codigo_tributacao_nacional" required inputmode="numeric" maxlength="6" placeholder="6 dígitos">
+          <span class="ajuda" x-text="servico.codigo_tributacao_nacional.length===6 ? fmtServico(servico.codigo_tributacao_nacional) : 'item + subitem + desdobro'"></span>
+        </label>
+        <label>cTribMun
+          <input x-model="servico.codigo_tributacao_municipal" placeholder="opcional">
+          <span class="ajuda" :class="editando.codigo_municipio==='3106200' ? 'alerta' : ''" x-text="editando.codigo_municipio==='3106200' ? 'BH exige 3 dígitos' : 'se o município exigir'"></span>
+        </label>
+        <label class="largo">Descrição <input x-model="servico.descricao" placeholder="como aparece na nota"></label>
+        <div class="acoes-bloco largo"><button type="submit" class="secundario">{{ icone('plus') }} Autorizar serviço</button></div>
+      </form>
+      <div class="listagem" tabindex="-1" x-data="{servicosPagina:listagemLocal(editando.servicos)}" x-effect="servicosPagina.definir(editando.servicos)">
+      {{ paginacao('servicosPagina.total','servicosPagina.limite','servicosPagina.offset','servicosPagina.ir','servicosPagina.carregandoLista','serviços','superior','servicosPagina.erroLista','servicosPagina') }}
+      <ul class="lista-itens listagem-itens">
+        <template x-for="s in servicosPagina.lista" :key="s.id">
+          <li><code x-text="fmtServico(s.codigo_tributacao_nacional)"></code> <span x-show="s.codigo_tributacao_municipal" x-text="'· mun. '+s.codigo_tributacao_municipal"></span> <span x-text="s.descricao||''"></span>
+            <button type="button" class="link" @click="rmServico(s)">remover</button></li>
+        </template>
+      </ul>
+      {{ paginacao('servicosPagina.total','servicosPagina.limite','servicosPagina.offset','servicosPagina.ir','servicosPagina.carregandoLista','serviços') }}
+      </div>
+      <p class="sub" x-show="!editando.servicos.length">Nenhum serviço autorizado. Sem isso a empresa não emite.</p>
+    </div>
+
+    <div class="subsecao">
+      <h3>{{ icone('hash') }} Numeração da DPS</h3>
+      <p class="sub">Para empresas que já emitiam NFS-e por outro sistema: informe o último número usado na série, e a próxima nota sai do número seguinte. A numeração só avança.</p>
+      <form class="grid" @submit.prevent="salvarNumeracao()">
+        <label>Série <input :value="editando.serie_dps" readonly><span class="ajuda">altere no formulário acima</span></label>
+        <label>Ambiente <input :value="editando.ambiente_emissao.replace('_',' ')" readonly></label>
+        <label>Último número emitido <input x-model.number="numeracao.ultimo_numero" type="number" min="0" inputmode="numeric">
+          <span class="ajuda" x-text="'próxima DPS: nº '+((parseInt(numeracao.ultimo_numero)||0)+1)"></span></label>
+        <div class="acoes-bloco largo"><button type="submit" class="secundario">{{ icone('save') }} Gravar numeração</button></div>
+      </form>
+    </div>
+
+    <div class="subsecao">
+      <h3>{{ icone('stethoscope') }} Diagnóstico do cadastro</h3>
+      <p class="sub">Confere o que falta para emitir. Não altera nada e não impede salvar a empresa.</p>
+      <div class="acoes-bloco">
+        <button type="button" @click="diagnosticar()" :disabled="diag.ocupado">{{ icone('stethoscope') }} Rodar diagnóstico</button>
+        <template x-if="diag.resultado">
+          <span class="pill" :class="diag.resultado.pode_emitir_agora ? 'ok' : 'err'"
+                x-text="diag.resultado.pode_emitir_agora ? 'pronta para emitir' : diag.resultado.impedimentos+' impedimento(s)'"></span>
+        </template>
+        <template x-if="diag.resultado && diag.resultado.alertas">
+          <span class="pill warn" x-text="diag.resultado.alertas+' aviso(s)'"></span>
+        </template>
+      </div>
+      <template x-if="diag.resultado">
+        <ul class="lista-itens diagnostico">
+          <template x-for="(a, i) in diag.resultado.achados" :key="i">
+            <li>
+              <span class="pill" :class="a.nivel==='impede' ? 'err' : 'warn'" x-text="a.nivel==='impede' ? 'impede' : 'aviso'"></span>
+              <span x-text="a.mensagem"></span>
+            </li>
+          </template>
+          <li x-show="!diag.resultado.achados.length">Nada a corrigir: o cadastro cobre tudo o que a emissão exige.</li>
+        </ul>
+      </template>
+    </div>
+  {% endcall %}
+  </template>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function cnpjCadastro(v){ return String(v || '').toUpperCase().replace(/[.\/\-\s]/g,''); }
+function cnpjCadastroValido(v){ return /^[A-Z0-9]{12}\d{2}$/.test(cnpjCadastro(v)); }
+function fmtCnpjCadastro(v){ const c=cnpjCadastro(v); return cnpjCadastroValido(c) ? c.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, '$1.$2.$3/$4-$5') : c; }
+function resumoSyncNfe(sync){
+  const espera=sync.status==='aguardando', erro=sync.status==='erro';
+  return {texto:'NF-e · '+(espera ? 'Em espera' : erro ? 'Falha · '+fmtDataHora(sync.fim) : fmtDataHora(sync.fim)),
+    classe:espera ? 'warn' : erro ? 'err' : 'ok',
+    titulo:[sync.erro,sync.proxima_consulta_em ? 'Próxima consulta: '+fmtDataHora(sync.proxima_consulta_em) : ''].filter(Boolean).join(' · ')};
+}
+function empresaVazia(){ return {cnpj:'', razao_social:'', cep:'', logradouro:'', numero:'', complemento:'', bairro:'',
+  municipio:'', uf:'', codigo_municipio:'', regime:'simples', modo_acesso:'certificado_proprio', telefone:'', email:'', documentos_controlados:['nfse']}; }
+function certVazio(){ return {arquivo:null, senha:'', lido:null, ocupado:false, sequencia:0, aviso:'', erro:''}; }
+
+function empresas(){ return {
+  ...estadoListagem(), buscaLista: '', nova: empresaVazia(), editando: null,
+  cert: certVazio(), certEdicao: certVazio(),
+  catalogoDocumentos:[{codigo:'nfse',rotulo:'NFS-e — Serviços',disponivel:true},{codigo:'nfe',rotulo:'NF-e — Mercadorias',disponivel:false},{codigo:'cte',rotulo:'CT-e — Transporte',disponivel:false},{codigo:'mdfe',rotulo:'MDF-e — Manifesto',disponivel:false}], _catalogoCarregado:false,
+  tiposDocumentos(empresa){ return empresa?.catalogo_documentos || this.catalogoDocumentos; },
+  async carregarCatalogo(){
+    if(this._catalogoCarregado) return;
+    try { const tipos=await api('/api/documentos-fiscais/tipos'); if(Array.isArray(tipos)){ this.catalogoDocumentos=tipos; this._catalogoCarregado=true; } } catch(e){ /* O cadastro atual permanece disponível; tipos novos dependem do catálogo. */ }
+  },
+  consulta: {ocupado:false, aviso:'', sequencia:0},
+  servico: {busca:'', codigo_tributacao_nacional:'', codigo_tributacao_municipal:'', descricao:''},
+  sugestoes: [],
+  numeracao: {ultimo_numero:0},
+  diag: {ocupado:false, resultado:null},
+
+  fmtServico(c){ c=(c||'').replace(/\D/g,''); return (c.match(/\d{1,2}/g)||[]).join('.'); },
+
+  async carregar(preservarEdicao=false){
+    await this.carregarCatalogo();
+    const ok = this._consultaLista ? await consultarListagem(this,'/api/empresas','itens',this._consultaLista.filtros,this.offset) : await consultarListagem(this,'/api/empresas','itens',{},0);
+    if(ok && this.editando && !preservarEdicao){ try { this.editando = await api('/api/empresas/'+this.editando.id); } catch(e){ toast(e.message,'err'); } }
+  },
+  filtrar(){ return consultarListagem(this,'/api/empresas','itens',this.buscaLista.trim() ? {q:this.buscaLista.trim()} : {},0); },
+  ir(offset,limite){ return mudarPaginaListagem(this,offset,limite,this.$refs.listagem); },
+
+  abrir(e){ this.editando = JSON.parse(JSON.stringify(e));
+    if(!Array.isArray(this.editando.documentos_controlados)) this.editando.documentos_controlados=['nfse']; this.certEdicao = certVazio();
+    if(this.$refs?.certEdicaoArquivo) this.$refs.certEdicaoArquivo.value='';
+    this.sugestoes=[]; this.servico={busca:'',codigo_tributacao_nacional:'',codigo_tributacao_municipal:'',descricao:''};
+    this.diag={ocupado:false,resultado:null}; this.consulta.aviso=''; this.carregarNumeracao(); },
+
+  // ---- passo 1: certificado ------------------------------------------------
+  certificadoPara(alvo){ return alvo==='editando' ? this.certEdicao : this.cert; },
+  alterarCertificado(alvo,campo,valor){
+    const c=this.certificadoPara(alvo); c[campo]=valor; c.sequencia++;
+    c.lido=null; c.ocupado=false; c.erro='';
+    c.aviso=c.arquivo ? 'Informe a senha para ler o certificado.' : '';
+    this.consulta.sequencia++; this.consulta.ocupado=false; this.consulta.aviso='';
+  },
+  async inspecionar(alvo='nova'){
+    const c=this.certificadoPara(alvo), o=this[alvo], sequencia=++c.sequencia;
+    c.lido=null; c.erro=''; c.ocupado=false;
+    if(!o || !c.arquivo || !c.senha) return null;
+    const atual=()=>this.certificadoPara(alvo)===c && c.sequencia===sequencia && this[alvo]===o;
+    c.ocupado=true; c.aviso='Lendo certificado…';
+    const fd=new FormData(); fd.append('arquivo',c.arquivo); fd.append('senha',c.senha);
+    try{ const d = await api('/api/certificados/inspecionar',{method:'POST', body:fd});
+      if(!atual()) return null;
+      c.lido=d;
+      if(!d.e_cnpj){ c.erro='O certificado não é um e-CNPJ A1. Os dados do emitente foram preservados.'; return d; }
+      if(alvo==='editando' && cnpjCadastro(d.cnpj)!==cnpjCadastro(o.cnpj)){
+        c.erro='O certificado pertence a outro CNPJ. Os dados do emitente foram preservados; confira o modo de acesso para procuração.';
+        return d;
+      }
+      if(alvo==='nova'){
+        if(o.cnpj && cnpjCadastro(o.cnpj)!==cnpjCadastro(d.cnpj)){
+          for(const k of ['cep','logradouro','numero','complemento','bairro','codigo_municipio','municipio','uf','telefone','email']) o[k]='';
+        }
+        o.cnpj=cnpjCadastro(d.cnpj);
+      }
+      for(const k of ['razao_social','municipio','uf']) if(d[k]) o[k]=d[k];
+      c.aviso='Certificado lido. Dados preenchidos; confira e salve o cadastro.';
+      if(d.vencido) c.erro='Certificado vencido. Substitua por um certificado válido antes de enviá-lo ao cofre.';
+      // A consulta externa só complementa o cadastro novo e não substitui os dados lidos.
+      if(alvo==='nova' && !o.logradouro && /^\d{14}$/.test(cnpjCadastro(o.cnpj))) this.buscarCnpj(alvo,{cert:c,sequencia,dados:d});
+      return d;
+    }catch(e){ if(atual()){ c.lido=null; c.aviso=''; c.erro=e.message; toast(e.message,'err'); } return null; }
+    finally{ if(atual()) c.ocupado=false; } },
+
+  // ---- consultas de apoio --------------------------------------------------
+  async buscarCnpj(alvo,leitura=null){ const o=this[alvo]; const cnpj=cnpjCadastro(o.cnpj);
+    if(!cnpjCadastroValido(cnpj)){ toast('Informe um CNPJ com 14 caracteres, terminando em dois dígitos.','err'); return; }
+    if(!/^\d{14}$/.test(cnpj)){ this.consulta.aviso='O cartão CNPJ está disponível somente para CNPJ numérico. Confira os dados do certificado ou preencha o cadastro manualmente.'; return; }
+    const sequencia=++this.consulta.sequencia, antes={...o};
+    const atual=()=>this.consulta.sequencia===sequencia && this[alvo]===o && cnpjCadastro(o.cnpj)===cnpj &&
+      (!leitura || (this.cert===leitura.cert && leitura.cert.sequencia===leitura.sequencia));
+    this.consulta.ocupado=true; this.consulta.aviso='consultando…';
+    try{ const d = await api('/api/consultas/cnpj/'+cnpj);
+      if(!atual()) return;
+      // endereço e razão social vêm do cartão e substituem o que estiver lá
+      ['razao_social','cep','logradouro','numero','complemento','bairro','municipio','uf']
+        .forEach(k=>{ if(d[k] && o[k]===antes[k] && !(leitura && leitura.dados[k])) o[k]=d[k]; });
+      // contato e regime só preenchem o que está vazio: o cadastro da Receita
+      // não aceita o 9º dígito em celular, então o telefone vem com 10 dígitos.
+      // Serve como ponto de partida, mas sobrescrever apagaria a correção que o
+      // operador já tiver feito — e é esse número que vai em prest/fone.
+      ['telefone','email','regime'].forEach(k=>{ if(d[k] && !o[k]) o[k]=d[k]; });
+      if(d.codigo_municipio && o.codigo_municipio===antes.codigo_municipio) o.codigo_municipio=d.codigo_municipio;
+      this.consulta.aviso = d.situacao ? ('situação cadastral: '+d.situacao) : '';
+      toast('Dados do cartão CNPJ preenchidos');
+    }catch(e){ if(atual()){ this.consulta.aviso=''; toast('Cartão CNPJ: '+e.message,'err'); } }
+    finally{ if(atual()) this.consulta.ocupado=false; } },
+
+
+  // ---- passo 2: cria a empresa e guarda o certificado -----------------------
+  async criar(){
+    if(this.cert.ocupado) return;
+    if(!cnpjCadastroValido(this.nova.cnpj)){ toast('Informe um CNPJ com 14 caracteres, terminando em dois dígitos.','err'); return; }
+    if(this.cert.arquivo){
+      const d=this.cert.lido || await this.inspecionar('nova');
+      if(!d || !d.e_cnpj || d.vencido || cnpjCadastro(d.cnpj)!==cnpjCadastro(this.nova.cnpj)){
+        toast('Leia um certificado e-CNPJ válido antes de cadastrar a empresa.','err'); return;
+      }
+    }
+    this.cert.ocupado=true;
+    const comCertificado = !!this.cert.arquivo;
+    try{ const emp = await api('/api/empresas', {method:'POST', body:{...this.nova,cnpj:cnpjCadastro(this.nova.cnpj)}});
+      if(comCertificado) await this.enviarCert(emp, true);
+      this.nova = empresaVazia(); this.cert = certVazio();
+      if(this.$refs.certNovoArquivo) this.$refs.certNovoArquivo.value='';
+      if(this.$refs.cadastro) this.$refs.cadastro.open=false;
+      toast(comCertificado ? 'Empresa cadastrada com o certificado no cofre'
+                           : 'Empresa cadastrada — certificado pendente; envie quando tiver');
+      await this.carregar();
+      const criada = this.lista.find(e=>e.id===emp.id); if(criada) this.abrir(criada);
+    }catch(e){ toast(e.message,'err'); }
+    finally{ this.cert.ocupado=false; } },
+
+  async enviarCert(emp, silencioso=false){
+    const c=silencioso ? this.cert : this.certEdicao;
+    if(!c.arquivo){ toast('Selecione o arquivo .pfx','err'); return; }
+    if(!silencioso && c.ocupado) return;
+    if(!silencioso && !c.lido && !await this.inspecionar('editando')) return;
+    c.ocupado=true; c.erro='';
+    const fd=new FormData(); fd.append('arquivo',c.arquivo); fd.append('senha',c.senha);
+    try{ const d = await api('/api/empresas/'+emp.id+'/certificado',{method:'POST', body:fd});
+      if(!silencioso){
+        toast('Certificado no cofre. Confira os dados e clique em Salvar.');
+        if(this.certEdicao===c){ this.certEdicao=certVazio(); if(this.$refs.certEdicaoArquivo) this.$refs.certEdicaoArquivo.value=''; }
+        await this.carregar(true);
+      }
+      return d;
+    }catch(e){ c.erro=e.message; if(silencioso) throw e; toast(e.message,'err'); }
+    finally{ c.ocupado=false; } },
+
+  async salvar(){ const e=this.editando;
+    if(!cnpjCadastroValido(e.cnpj)){ toast('Confira o CNPJ do cadastro antes de salvar.','err'); return; }
+    const body={razao_social:e.razao_social, municipio:e.municipio, uf:e.uf,
+      cep:e.cep||null, logradouro:e.logradouro||null, numero:e.numero||null,
+      complemento:e.complemento||null, bairro:e.bairro||null,
+      regime:e.regime, regime_apuracao_sn:e.regime_apuracao_sn||null, regime_especial:e.regime_especial||'0',
+      telefone:e.telefone||null, email:e.email||null, modo_acesso:e.modo_acesso,
+      documentos_controlados:[...e.documentos_controlados],
+      sincronizacao_ativa:e.sincronizacao_ativa===true||e.sincronizacao_ativa==='true',
+      pode_emitir:e.pode_emitir===true||e.pode_emitir==='true',
+      emissao_simulada:e.emissao_simulada===true||e.emissao_simulada==='true',
+      codigo_municipio:e.codigo_municipio, inscricao_municipal:e.inscricao_municipal,
+      informar_im:e.informar_im===true||e.informar_im==='true', serie_dps:e.serie_dps};
+    try{ await api('/api/empresas/'+e.id,{method:'PUT', body}); toast('Salvo'); this.carregar(); }catch(err){ toast(err.message,'err'); } },
+
+  // ---- serviços ------------------------------------------------------------
+  async buscarServicos(){ try{ this.sugestoes = await api('/api/consultas/servicos?limite=30&q='+encodeURIComponent(this.servico.busca||'')); }
+    catch(e){ this.sugestoes=[]; } },
+  escolherServico(subitem){ if(!subitem) return;
+    const s = this.sugestoes.find(x=>x.subitem===subitem); if(!s) return;
+    this.servico.codigo_tributacao_nacional = s.codigo_sugerido;
+    this.servico.descricao = s.descricao.slice(0,255); },
+  async addServico(){ try{
+      await api('/api/empresas/'+this.editando.id+'/servicos', {method:'POST', body:{
+        codigo_tributacao_nacional:this.servico.codigo_tributacao_nacional,
+        codigo_tributacao_municipal:this.servico.codigo_tributacao_municipal,
+        descricao:this.servico.descricao}});
+      this.servico={busca:'',codigo_tributacao_nacional:'',codigo_tributacao_municipal:'',descricao:''};
+      this.sugestoes=[]; this.carregar();
+    }catch(e){ toast(e.message,'err'); } },
+  async rmServico(s){ try{ await api('/api/empresas/'+this.editando.id+'/servicos/'+s.id,{method:'DELETE'}); this.carregar(); }catch(e){ toast(e.message,'err'); } },
+
+  // ---- numeração -----------------------------------------------------------
+  async carregarNumeracao(){ try{ this.numeracao = await api('/api/empresas/'+this.editando.id+'/numeracao'); }catch(e){ this.numeracao={ultimo_numero:0}; } },
+  async salvarNumeracao(){ try{
+      const d = await api('/api/empresas/'+this.editando.id+'/numeracao',{method:'PUT',
+        body:{ultimo_numero: parseInt(this.numeracao.ultimo_numero)||0}});
+      this.numeracao=d; toast('Numeração gravada · próxima DPS: nº '+d.proximo_numero);
+    }catch(e){ toast(e.message,'err'); this.carregarNumeracao(); } },
+
+  // ---- diagnóstico ---------------------------------------------------------
+  async diagnosticar(){ this.diag.ocupado=true;
+    try{ this.diag.resultado = await api('/api/empresas/'+this.editando.id+'/diagnostico');
+      if(this.diag.resultado.numeracao) this.numeracao=this.diag.resultado.numeracao;
+    }catch(e){ toast(e.message,'err'); }
+    finally{ this.diag.ocupado=false; } },
+
+  // ---- ambiente e desativação ---------------------------------------------
+  async trocarAmbiente(){ const e=this.editando; const alvo = e.ambiente_emissao==='producao' ? 'producao_restrita' : 'producao';
+    if(alvo==='producao' && !(await confirmar({titulo:'Emitir notas reais?', texto:'Em PRODUÇÃO as NFS-e emitidas para '+e.razao_social+' são reais, com valor fiscal.', perigoso:true, rotuloOk:'Sim, ir para produção'}))) return;
+    const senha = await pedirCampo({titulo:'Confirme sua senha', texto:'Trocar o ambiente de emissão de '+e.razao_social+' para '+alvo.replace('_',' ')+'.', campo:{rotulo:'Sua senha', tipo:'password'}, rotuloOk:'Trocar ambiente'}); if(!senha) return;
+    try{ await api('/api/empresas/'+e.id+'/ambiente-emissao',{method:'PUT', body:{ambiente:alvo, confirmo_emissao_real: alvo==='producao', senha_atual:senha}}); toast('Ambiente de emissão: '+alvo); this.carregar(); }catch(err){ toast(err.message,'err'); } },
+  async desativar(){ const e=this.editando; if(!(await confirmar({titulo:'Desativar '+e.razao_social+'?', texto:'A empresa deixa de sincronizar e emitir. Notas e XMLs são preservados (guarda fiscal).', perigoso:true, rotuloOk:'Desativar'}))) return;
+    try{ await api('/api/empresas/'+e.id+'?confirmar_notas=true',{method:'DELETE'}); toast('Empresa desativada'); this.editando=null; this.carregar(); }catch(err){ toast(err.message,'err'); } },
+}}
+</script>
+{% endblock %}

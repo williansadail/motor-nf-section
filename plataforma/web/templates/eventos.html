@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, barra_filtros, tabela, pill, paginacao %}
+{% block conteudo %}
+<div x-data="eventos()" x-init="carregar()">
+  {{ cabecalho_pagina('Cancelamentos, substituições e demais eventos recebidos do ADN ou gerados por nós. Pendente = chegou antes da nota e será aplicado quando ela for indexada (o worker tenta buscá-la a cada 30 min). Ignorado = tipo que não altera a situação da nota.') }}
+
+  {% call barra_filtros('carregar()') %}
+    <label>Status <select x-model="f.status"><option value="">todos</option><option value="pendente">pendente</option><option value="aplicado">aplicado</option><option value="ignorado">ignorado</option></select></label>
+    <label>Tipo <input x-model="f.tipo_evento" placeholder="101101" inputmode="numeric"></label>
+    <label>Empresa <select x-model="f.empresa_id"><option value="">todas</option><template x-for="e in empresas" :key="e.id"><option :value="e.id" x-text="e.razao_social"></option></template></select></label>
+    <label>Chave <input x-model="f.chave" class="mono"></label>
+    <div class="filtros-acoes"><button type="submit">{{ icone('search') }} Filtrar</button><span class="sub" x-text="total !== null ? total.toLocaleString('pt-BR') + ' evento(s)' : ''"></span></div>
+  {% endcall %}
+
+  <div class="listagem" x-ref="listagem" tabindex="-1" :aria-busy="carregandoLista">
+  {{ paginacao(nome='eventos', posicao='superior') }}
+  {% call tabela(['Recebido', 'Tipo', 'Nota (chave)', 'Seq.', 'Data do evento', 'Status', 'Motivo', 'Origem', ''], densa=True, vazio_x='total !== null && !lista.length && !carregandoLista', vazio_msg='Nenhum evento com esses filtros.') %}
+    <template x-for="ev in lista" :key="ev.id">
+      <tr>
+        <td x-text="fmtDataHora(ev.data_recepcao)"></td>
+        <td><b x-text="ev.tipo_evento"></b><br><small class="sub" x-text="ev.descricao_tipo"></small></td>
+        <td><a class="chave" :href="'/notas?chave='+ev.chave_acesso" x-text="ev.chave_acesso"></a></td>
+        <td x-text="ev.n_seq_evento"></td>
+        <td x-text="fmtDataHora(ev.data_evento)"></td>
+        <td>{{ pill('ev.status', 'MAPAS.evento') }}</td>
+        <td x-text="(ev.detalhe.codigo_motivo?ev.detalhe.codigo_motivo+' · ':'')+(ev.detalhe.motivo||ev.detalhe.descricao||'')"></td>
+        <td x-text="ev.origem"></td>
+        <td class="acoes-linha"><a class="btn-icone btn" :href="'/api/eventos/'+ev.id+'/xml'" x-show="ev.tem_xml" aria-label="Baixar XML" title="Baixar XML">{{ icone('file-code') }}</a></td>
+      </tr>
+    </template>
+  {% endcall %}
+  {{ paginacao(nome='eventos') }}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function eventos() {
+  return {
+    ...estadoListagem(), empresas: [], f: {status: '', tipo_evento: '', empresa_id: '', chave: ''},
+    async carregar() {
+      if (!this.empresas.length) { try { this.empresas = await api('/api/empresas'); } catch(e){ toast(e.message,'err'); } }
+      await consultarListagem(this,'/api/eventos','eventos',Object.fromEntries(Object.entries(this.f).filter(([,v])=>v !== '')),0);
+    },
+    ir(offset,limite){ return mudarPaginaListagem(this,offset,limite,this.$refs.listagem); },
+  };
+}
+</script>
+{% endblock %}

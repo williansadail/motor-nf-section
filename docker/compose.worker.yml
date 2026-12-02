@@ -1,0 +1,9 @@
+# Atualização exclusiva do worker, sem migração nem recriação das dependências.
+# Usar após compose.yml, compose.local.yml e compose.release.yml:
+# docker compose ... -f docker/compose.worker.yml up -d --no-deps --no-build worker
+# Reversão: definir NFSE_WORKER_IMAGE com a imagem anterior e repetir o comando.
+services:
+  worker:
+    image: ${NFSE_WORKER_IMAGE:?Defina a imagem do worker identificada pelo commit}
+    environment:
+      NFSE_VERSAO_APLICATIVO: ${NFSE_WORKER_VERSION:-SectionEmissor 1.2.1}

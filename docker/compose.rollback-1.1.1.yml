@@ -1,0 +1,12 @@
+# Reversão exclusiva de código. Preservar schema 0008 e o histórico preventivo.
+# A imagem anterior não conhece 0008; iniciar API diretamente, sem Alembic antigo.
+services:
+  api:
+    image: nfse-plataforma:1.1.0-a70a9cd
+    command: uvicorn plataforma.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips '*'
+    environment:
+      NFSE_VERSAO_APLICATIVO: "SectionEmissor 1.1.0"
+  worker:
+    image: nfse-plataforma:1.1.0-a70a9cd
+    environment:
+      NFSE_VERSAO_APLICATIVO: "SectionEmissor 1.1.0"

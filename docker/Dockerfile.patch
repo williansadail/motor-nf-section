@@ -1,0 +1,16 @@
+# Patch local com as mesmas dependências da release 1.1.1 validada.
+# O Dockerfile principal continua sendo a construção completa usada no CI.
+# Não usar este alvo se as dependências de pyproject.toml forem alteradas.
+FROM nfse-plataforma:1.1.1-bbff9cb
+ARG GIT_COMMIT
+LABEL org.opencontainers.image.revision=$GIT_COMMIT
+LABEL org.opencontainers.image.version="1.2.1"
+USER root
+COPY pyproject.toml README.md alembic.ini /app/
+COPY plataforma /app/plataforma
+COPY worker /app/worker
+COPY scripts /app/scripts
+COPY alembic /app/alembic
+# Instala somente o pacote novo. pip check verifica as dependências preservadas.
+RUN pip install --no-deps . && pip check && chown -R app:app /app
+USER app

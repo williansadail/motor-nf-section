@@ -1,0 +1,12 @@
+# Produção local: usar com compose.yml e compose.local.yml.
+# Exige imagem identificada; nunca constrói nem escolhe latest implicitamente.
+# PowerShell: $env:NFSE_RELEASE_IMAGE='nfse-plataforma:1.2.0-<commit>'
+services:
+  api:
+    image: ${NFSE_RELEASE_IMAGE:?Defina a imagem versionada em NFSE_RELEASE_IMAGE}
+    environment:
+      NFSE_VERSAO_APLICATIVO: "SectionEmissor 1.2.0"
+  worker:
+    image: ${NFSE_RELEASE_IMAGE:?Defina a imagem versionada em NFSE_RELEASE_IMAGE}
+    environment:
+      NFSE_VERSAO_APLICATIVO: "SectionEmissor 1.2.0"

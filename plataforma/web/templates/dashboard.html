@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, vazio, pill %}
+{% block conteudo %}
+<div x-data="dashboard()" x-init="iniciar()">
+  {% call cabecalho_pagina('Carteira, documentos e pendências da operação. Atualização automática a cada 30 segundos.') %}
+    <button type="button" class="secundario btn-sm" @click="carregar()" :disabled="carregando">{{ icone('refresh-cw') }} Atualizar</button>
+  {% endcall %}
+
+  <p class="dashboard-erro" role="status" x-show="erro" x-text="erro"></p>
+  <div class="vazio" x-show="!s && carregando">{{ icone('loader-circle', 'girando') }}<span>Carregando indicadores…</span></div>
+
+  <template x-if="s">
+  <div>
+    <div class="dashboard-secao">
+      <h2>NFS-e do mês <span class="sub" x-text="mesReferencia()"></span></h2>
+      <p>Por data de emissão, em produção. Valores de serviços das notas atualmente autorizadas, inclusive as importadas.</p>
+    </div>
+    <section class="cards dashboard-mes" aria-label="NFS-e do mês">
+      <div class="card info">
+        <div class="card-topo"><span class="rotulo">Serviços prestados</span><span class="card-ico">{{ icone('send') }}</span></div>
+        <div class="card-valor card-moeda" x-text="fmtMoeda(s.mes.valor_emitidas)"></div>
+        <div class="card-nota"><span x-text="s.mes.emitidas.toLocaleString('pt-BR')"></span> notas emitidas · ISSQN informado: <span x-text="fmtMoeda(s.mes.iss_emitidas)"></span></div>
+        <a href="/notas" class="card-atalho">Consultar notas</a>
+      </div>
+      <div class="card info">
+        <div class="card-topo"><span class="rotulo">Serviços tomados</span><span class="card-ico">{{ icone('file-text') }}</span></div>
+        <div class="card-valor card-moeda" x-text="fmtMoeda(s.mes.valor_recebidas)"></div>
+        <div class="card-nota"><span x-text="s.mes.recebidas.toLocaleString('pt-BR')"></span> notas recebidas · empresa identificada como tomadora</div>
+        <a href="/notas" class="card-atalho">Consultar notas</a>
+      </div>
+      <div class="card" :class="{alerta: s.mes.canceladas + s.mes.substituidas}">
+        <div class="card-topo"><span class="rotulo">Canceladas ou substituídas</span><span class="card-ico">{{ icone('activity') }}</span></div>
+        <div class="card-valor" x-text="(s.mes.canceladas + s.mes.substituidas).toLocaleString('pt-BR')"></div>
+        <div class="card-nota"><span x-text="s.mes.canceladas"></span> canceladas · <span x-text="s.mes.substituidas"></span> substituídas. Valores excluídos dos totais ao lado.</div>
+      </div>
+    </section>
+
+    <div class="dashboard-secao">
+      <h2>Operação e pendências</h2>
+      <p>Posição atual da carteira. Datas em horário de Brasília · atualizado em <span x-text="dataReferencia()"></span>.</p>
+    </div>
+    <section class="cards" aria-label="Operação e pendências">
+      <div class="card">
+        <div class="card-topo"><span class="rotulo">Emitentes ativos</span><span class="card-ico">{{ icone('building') }}</span></div>
+        <div class="card-valor" x-text="s.empresas.total"></div>
+        <div class="card-nota"><span x-text="s.empresas.sincronizando"></span> sincronizando · <span x-text="s.empresas.emitem"></span> emitem (<span x-text="s.empresas.em_producao"></span> em produção)</div>
+        <div class="card-nota"><span x-text="s.empresas.sem_certificado"></span> sem certificado cadastrado</div>
+        <a href="/empresas" class="card-atalho">Gerenciar emitentes</a>
+      </div>
+      <div class="card info">
+        <div class="card-topo"><span class="rotulo">NFS-e indexadas</span><span class="card-ico">{{ icone('file-text') }}</span></div>
+        <div class="card-valor" x-text="s.buscador.notas_indexadas.toLocaleString('pt-BR')"></div>
+        <div class="card-nota">Última sincronização NFS-e com sucesso: <span x-text="fmtDataHora(s.buscador.ultima_sync_sucesso) || 'nunca'"></span></div>
+      </div>
+      <div class="card" :class="{alerta: s.buscador.empresas_desatualizadas_24h, erro: s.buscador.falhas_24h}">
+        <div class="card-topo"><span class="rotulo">Sincronização NFS-e atrasada</span><span class="card-ico">{{ icone('refresh-cw') }}</span></div>
+        <div class="card-valor" x-text="s.buscador.empresas_desatualizadas_24h"></div>
+        <div class="card-nota">Empresas com NFS-e e sincronização ativas, sem sucesso há 24 h ou nunca sincronizadas. <span x-text="s.buscador.falhas_24h"></span> falhas nas últimas 24 h.</div>
+        <a href="/sincronizacao" class="card-atalho">Ver sincronização</a>
+      </div>
+      <div class="card" :class="{alerta: s.emissao.na_fila}">
+        <div class="card-topo"><span class="rotulo">Fila de emissão</span><span class="card-ico">{{ icone('send') }}</span></div>
+        <div class="card-valor" x-text="s.emissao.na_fila"></div>
+        <div class="card-nota"><span x-text="s.emissao.autorizadas_hoje"></span> autorizadas hoje · <span x-text="s.emissao.rejeitadas_7d"></span> rejeitadas em 7 dias</div>
+        <div class="card-nota" x-text="s.emissao.na_fila ? 'Pedido mais antigo há '+tempoEspera(s.emissao.espera_segundos) : 'Nenhum pedido aguardando processamento'"></div>
+        <a href="/emissao" class="card-atalho">Ver solicitações</a>
+      </div>
+      <div class="card" :class="{erro: s.emissao.erros}">
+        <div class="card-topo"><span class="rotulo">Solicitações com erro</span><span class="card-ico">{{ icone('triangle-alert') }}</span></div>
+        <div class="card-valor" x-text="s.emissao.erros"></div>
+        <div class="card-nota">Estado atual dos pedidos, em todos os ambientes. A fila acima também inclui todos os ambientes.</div>
+        <a href="/emissao" class="card-atalho">Revisar solicitações</a>
+      </div>
+      <div class="card" :class="s.emissao.reconciliando ? 'erro' : 'ok'">
+        <div class="card-topo"><span class="rotulo">Reconciliando</span><span class="card-ico">{{ icone('triangle-alert') }}</span></div>
+        <div class="card-valor" x-text="s.emissao.reconciliando"></div>
+        <div class="card-nota">Emissões em produção com resposta ainda não confirmada pelo SEFIN</div>
+      </div>
+      <div class="card" :class="{alerta: s.buscador.certificados_a_vencer, erro: s.buscador.certificados_vencidos}">
+        <div class="card-topo"><span class="rotulo">Certificados</span><span class="card-ico">{{ icone('key-round') }}</span></div>
+        <div class="card-valor"><span x-text="s.buscador.certificados_a_vencer"></span> <small class="sub">a vencer</small></div>
+        <div class="card-nota"><span x-text="s.buscador.certificados_vencidos"></span> vencido(s) · alerta até <span x-text="s.referencia.alerta_cert_dias"></span> dias, em empresas ativas</div>
+        <a href="/empresas" class="card-atalho">Revisar certificados</a>
+      </div>
+      <div class="card" :class="{alerta: s.buscador.eventos_pendentes_24h}">
+        <div class="card-topo"><span class="rotulo">Eventos pendentes</span><span class="card-ico">{{ icone('activity') }}</span></div>
+        <div class="card-valor" x-text="s.buscador.eventos_pendentes_24h"></div>
+        <div class="card-nota">cancelamentos ou substituições sem a nota há mais de 24 h</div>
+      </div>
+      <div class="card" :class="s.saude.worker_vivo ? 'ok' : 'erro'">
+        <div class="card-topo"><span class="rotulo">Worker</span><span class="card-ico"><template x-if="s.saude.worker_vivo">{{ icone('circle-check') }}</template><template x-if="!s.saude.worker_vivo">{{ icone('circle-alert') }}</template></span></div>
+        <div class="card-valor" x-text="s.saude.worker_vivo ? 'ativo' : 'parado'"></div>
+        <div class="card-nota" x-text="s.saude.worker_vivo ? 'Sinal de atividade recebido nos últimos 90 s' : 'Sem sinal de atividade nos últimos 90 s'"></div>
+      </div>
+    </section>
+
+    <div class="dashboard-secao">
+      <h2>Acervo e captura de NF-e</h2>
+      <p>Documentos de produção disponíveis no acervo local. Cada chave é contada uma vez no seu escopo de acesso.</p>
+    </div>
+    <section class="cards" aria-label="Acervo e captura de NF-e">
+      <div class="card info">
+        <div class="card-topo"><span class="rotulo">NF-e no acervo</span><span class="card-ico">{{ icone('file-text') }}</span></div>
+        <div class="card-valor" x-text="s.nfe.total.toLocaleString('pt-BR')"></div>
+        <div class="card-nota"><span x-text="s.nfe.completas.toLocaleString('pt-BR')"></span> com XML completo · <span x-text="s.nfe.somente_resumo.toLocaleString('pt-BR')"></span> somente resumo</div>
+        <a href="/sincronizacao" class="card-atalho">Consultar NF-e por emitente</a>
+      </div>
+      <div class="card" :class="{erro: s.nfe.quarentena}">
+        <div class="card-topo"><span class="rotulo">Capturas em quarentena</span><span class="card-ico">{{ icone('triangle-alert') }}</span></div>
+        <div class="card-valor" x-text="s.nfe.quarentena.toLocaleString('pt-BR')"></div>
+        <div class="card-nota">Arquivos NF-e preservados que exigem revisão do processamento</div>
+        <a href="/sincronizacao" class="card-atalho">Ver captura</a>
+      </div>
+      <div class="card" :class="{alerta: s.nfe.em_espera, erro: s.nfe.em_revisao}">
+        <div class="card-topo"><span class="rotulo">Proteção da consulta NF-e</span><span class="card-ico">{{ icone('clock') }}</span></div>
+        <div class="card-valor" x-text="s.nfe.em_espera + s.nfe.em_revisao"></div>
+        <div class="card-nota"><span x-text="s.nfe.em_espera"></span> CNPJ(s) em espera preventiva · <span x-text="s.nfe.em_revisao"></span> exigem revisão. Somente capturas ativas.</div>
+        <a href="/sincronizacao" class="card-atalho">Ver motivos e prazos</a>
+      </div>
+    </section>
+
+    <section class="widgets" aria-label="Atividade recente">
+      <div class="widget">
+        <div class="widget-cab">{{ icone('send') }}<h2>Últimas solicitações de emissão</h2><a href="/emissao">ver todas</a></div>
+        <ul class="lista-simples" x-show="emissoes.length">
+          <template x-for="e in emissoes" :key="e.id">
+            <li>{{ pill('e.status', 'MAPAS.emissao', ativa_x='e.ativa') }}
+              <span class="lista-principal"><b x-text="'#'+e.id"></b> · <span x-text="nomeEmpresa(e.empresa_id)"></span><span x-show="e.payload.tomador" x-text="' → '+(e.payload.tomador ? e.payload.tomador.nome : '')"></span></span>
+              <span class="lista-meta" x-text="fmtMoeda(e.payload.valores.valor_servico)+' · '+fmtDataHora(e.criado_em)"></span></li>
+          </template>
+        </ul>
+        {{ vazio('Nenhuma solicitação de emissão ainda.', x_show='!emissoes.length', compacto=True) }}
+      </div>
+      <div class="widget">
+        <div class="widget-cab">{{ icone('clock') }}<h2>Últimas tarefas do worker</h2><a href="/sincronizacao">ver histórico</a></div>
+        <ul class="lista-simples" x-show="tarefas.length">
+          <template x-for="t in tarefas" :key="t.id">
+            <li><span class="pill" :class="t.resumo.classe" x-text="t.resumo.rotulo"></span>
+              <span class="lista-principal"><span x-text="MAPAS.tarefa_rotulo[t.tipo] || t.tipo"></span> <small class="sub" x-text="'· '+t.resumo.mensagem"></small></span>
+              <span class="lista-meta" x-text="fmtDataHora(t.iniciado_em || t.criado_em)"></span></li>
+          </template>
+        </ul>
+        {{ vazio('Nenhuma tarefa executada ainda.', x_show='!tarefas.length', compacto=True) }}
+      </div>
+      <div class="widget">
+        <div class="widget-cab">{{ icone('key-round') }}<h2>Certificados a vencer</h2><a href="/empresas">empresas</a></div>
+        <ul class="lista-simples" x-show="alertas.length">
+          <template x-for="a in alertas" :key="a.empresa_id">
+            <li><span class="pill" :class="a.vencido ? 'err' : 'warn'" x-text="a.vencido ? 'vencido há '+(-a.dias)+' d' : 'vence em '+a.dias+' d'"></span>
+              <span class="lista-principal" x-text="a.razao_social"></span>
+              <span class="lista-meta mono" x-text="fmtCnpj(a.cnpj)"></span></li>
+          </template>
+        </ul>
+        {{ vazio('Nenhum certificado próximo do vencimento.', x_show='!alertas.length', compacto=True) }}
+      </div>
+    </section>
+  </div>
+  </template>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ estatico('js/dashboard.js') }}"></script>
+{% endblock %}

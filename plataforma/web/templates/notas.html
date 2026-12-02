@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, tabela, pill, par, paginacao %}
+{% block conteudo %}
+<div x-data="notas()" x-init="iniciar()">
+  {{ cabecalho_pagina('Consulte suas notas e abra os detalhes sem perder a posição na lista. Por padrão, são exibidas apenas notas de produção.') }}
+
+  <form class="filtros bloco notas-filtros" @submit.prevent="buscar(0)" aria-label="Filtros de notas">
+  <div class="grid">
+    <label>Empresa <select x-model="f.empresa_id"><option value="">todas</option><template x-for="e in empresas" :key="e.id"><option :value="e.id" x-text="e.razao_social"></option></template></select></label>
+    <label>Situação <select x-model="f.situacao"><option value="">qualquer</option><option value="autorizada">autorizada</option><option value="cancelada">cancelada</option><option value="substituida">substituída</option></select></label>
+    <label>Período de emissão <select x-model="periodo" @change="alterarPeriodo()"><option value="">todo o período</option><option value="mes">este mês</option><option value="anterior">mês passado</option><option value="30dias">últimos 30 dias</option><option value="personalizado">personalizado</option></select></label>
+    <label>Descrição do serviço <input x-model="f.texto" placeholder="Buscar palavras na descrição"></label>
+  </div>
+  <details class="notas-filtros-avancados" x-ref="filtrosAvancados">
+    <summary>Mais filtros <span class="pill" x-show="quantidadeAvancados()" x-text="quantidadeAvancados()"></span></summary>
+    <div class="grid">
+    <label>Papel na nota <select x-model="f.ator"><option value="">qualquer</option><option value="prestador">prestador</option><option value="tomador">tomador</option><option value="intermediario">intermediário</option></select></label>
+    <label>Emissão de <input type="date" x-model="f.emissao_de" @change="periodo='personalizado'"></label>
+    <label>Emissão até <input type="date" x-model="f.emissao_ate" @change="periodo='personalizado'"></label>
+    <label>Competência de <input type="date" x-model="f.competencia_de"></label>
+    <label>Competência até <input type="date" x-model="f.competencia_ate"></label>
+    <label>Valor mínimo <input x-moeda="f.valor_min" placeholder="0,00"></label>
+    <label>Valor máximo <input x-moeda="f.valor_max" placeholder="0,00"></label>
+    <label>Número <input x-model="f.numero" inputmode="numeric"></label>
+    <label>Chave de acesso <input x-model="f.chave" class="mono"></label>
+    <label>Tomador (CNPJ/CPF) <input x-model="f.tomador_doc" inputmode="numeric"></label>
+    <label>Município de incidência (IBGE) <input x-model="f.municipio" inputmode="numeric"></label>
+    <label class="marcar"><input type="checkbox" x-model="incluirRestrita"> incluir produção restrita</label>
+    </div>
+  </details>
+    <div class="filtros-acoes">
+      <button type="submit" :disabled="carregando">{{ icone('search') }} <span x-text="carregando ? 'Buscando…' : 'Buscar'"></span></button>
+      <button type="button" class="link" @click="limpar()">limpar</button>
+      <span class="sub" x-text="total !== null ? total.toLocaleString('pt-BR') + ' nota(s)' : ''"></span>
+      <span class="espaco"></span>
+      <a class="btn secundario btn-sm" :href="url('/api/nfse/exportar/csv')" x-show="total">{{ icone('file-spreadsheet') }} Planilha (CSV)</a>
+      <a class="btn secundario btn-sm" :href="url('/api/nfse/exportar/xml-zip')" x-show="total">{{ icone('archive') }} XMLs (ZIP)</a>
+      <a class="btn secundario btn-sm" :href="url('/api/nfse/relatorio')" target="_blank" x-show="total">{{ icone('printer') }} Relatório</a>
+    </div>
+    <p class="ajuda" x-show="filtrosAlterados()">Filtros alterados. Clique em Buscar para atualizar os resultados.</p>
+  </form>
+
+  <div class="aviso err" x-show="erroBusca" x-cloak role="alert"><span x-text="erroBusca"></span><button type="button" class="secundario btn-sm" @click="buscar(ultimaBuscaOffset, ultimaBuscaAplicar, ultimaBuscaLimite)" :disabled="carregando">Tentar novamente</button></div>
+  <div class="notas-filtros-aplicados" x-show="total !== null" aria-label="Filtros aplicados">
+    <span class="ajuda">Exibindo:</span>
+    <template x-for="filtro in filtrosAplicados()" :key="filtro.chave"><span class="pill" x-text="filtro.rotulo"></span></template>
+  </div>
+  <div class="notas-resultados listagem" x-ref="listagem" tabindex="-1" :aria-busy="carregando" role="region" aria-label="Resultados da consulta de notas">
+  {{ paginacao(ocupado_x='carregando', nome='notas', posicao='superior', erro_x="''") }}
+  {% call tabela(['Emissão', ['Compet.', 'nota-coluna-extra'], 'Nº', 'Situação', ['Papel', 'nota-coluna-extra'], 'Prestador', 'Tomador', ['Serviço', 'num'], ['ISS', 'num nota-coluna-extra'], ''], vazio_x='total !== null && !lista.length && !carregando', vazio_msg='Nenhuma nota com esses filtros. Ajuste a busca ou limpe os filtros.') %}
+    <template x-for="n in lista" :key="n.id">
+      <tr :class="{selecionada: detalhe && detalhe.id === n.id}">
+        <td class="nowrap" x-text="fmtData(n.data_emissao)"></td>
+        <td class="nowrap nota-coluna-extra" x-text="fmtData(n.data_competencia).slice(3)" :title="n.competencia_inferida ? 'competência inferida da emissão' : ''"></td>
+        <td class="mono nowrap" x-text="n.numero"></td>
+        <td>{{ pill('n.situacao', 'MAPAS.nota') }} <span class="pill" x-show="n.ambiente!=='producao'">restrita</span></td>
+        <td class="nota-coluna-extra" x-text="n.ator||'—'"></td>
+        <td class="truncar" :title="n.prestador" x-text="n.prestador"></td><td class="truncar" :title="n.tomador" x-text="n.tomador"></td>
+        <td class="num" x-text="fmtMoeda(n.valor_servico)"></td>
+        <td class="num nota-coluna-extra" x-text="fmtMoeda(n.valor_iss) + (n.iss_retido ? ' (ret.)' : '')"></td>
+        <td class="acoes-linha">
+          <button type="button" class="btn-icone" aria-label="Detalhes" title="Detalhes" @click="abrir(n.id)">{{ icone('eye') }}</button>
+          <a class="btn-icone btn" x-show="n.tem_xml" :href="'/api/nfse/'+n.id+'/xml'" aria-label="Baixar XML" title="Baixar XML">{{ icone('file-code') }}</a>
+        </td>
+      </tr>
+    </template>
+  {% endcall %}
+  <ul class="notas-cartoes" aria-label="Notas fiscais" x-show="lista.length">
+    <template x-for="n in lista" :key="n.id">
+      <li class="nota-cartao">
+        <div class="linha"><b x-text="'NFS-e nº '+n.numero"></b><span class="espaco"></span>{{ pill('n.situacao', 'MAPAS.nota') }}</div>
+        <p class="nota-cartao-nome" x-text="n.ator === 'tomador' ? (n.prestador || 'Prestador não informado') : (n.tomador || 'Tomador não informado')"></p>
+        <p class="ajuda" x-text="n.ator === 'tomador' ? ('Tomador: '+(n.tomador || 'Não informado')) : ('Prestador: '+(n.prestador || 'Não informado'))"></p>
+        <div class="linha"><b x-text="fmtMoeda(n.valor_servico)"></b><span class="espaco"></span><span class="ajuda" x-text="fmtData(n.data_emissao)"></span></div>
+        <span class="pill" x-show="n.ambiente !== 'producao'">Homologação</span>
+        <button type="button" class="secundario" :aria-label="'Abrir NFS-e nº '+n.numero" @click="abrir(n.id)">{{ icone('eye') }} Ver detalhes</button>
+      </li>
+    </template>
+  </ul>
+  <p class="vazio notas-vazio-mobile" x-show="total !== null && !lista.length && !carregando">Nenhuma nota com esses filtros. Ajuste a busca ou limpe os filtros.</p>
+  {{ paginacao(ocupado_x='carregando', nome='notas') }}
+  </div>
+
+  <dialog class="detalhe-nota" x-ref="painelNota" aria-labelledby="titulo-detalhe-nota" @cancel.prevent="fecharDetalhe()" @click="fecharSeFora($event)">
+  <header class="painel-cab">
+    <h2 id="titulo-detalhe-nota" x-text="detalhe ? 'NFS-e nº '+detalhe.numero : 'Detalhes da nota'"></h2>
+    <template x-if="detalhe">{{ pill('detalhe.situacao', 'MAPAS.nota') }}</template>
+    <span class="espaco"></span>
+    <button type="button" class="secundario" @click="fecharDetalhe()" autofocus>{{ icone('x') }} Fechar</button>
+  </header>
+  <div class="painel-corpo detalhe-nota-corpo" :aria-busy="carregandoDetalhe">
+  <p x-show="carregandoDetalhe" role="status">Carregando detalhes da nota…</p>
+  <div class="aviso err" x-show="erroDetalhe" role="alert"><span x-text="erroDetalhe"></span><button type="button" class="secundario" @click="abrir(notaAberta)">Tentar novamente</button></div>
+  <template x-if="detalhe">
+  <div>
+    <dl class="pares colunas nota-resumo">
+      <div><dt>Prestador</dt><dd x-text="detalhe.prestador || 'Não informado'"></dd></div>
+      <div><dt>Tomador</dt><dd x-text="detalhe.tomador || 'Não informado'"></dd></div>
+      <div><dt>Emissão</dt><dd x-text="fmtData(detalhe.data_emissao)"></dd></div>
+      <div><dt>Competência</dt><dd x-text="fmtData(detalhe.data_competencia).slice(3)"></dd></div>
+      <div><dt>Valor do serviço</dt><dd x-text="fmtMoeda(detalhe.valor_servico)"></dd></div>
+      <div><dt>ISS</dt><dd x-text="fmtMoeda(detalhe.valor_iss)+(detalhe.iss_retido ? ' · retido' : '')"></dd></div>
+      <div><dt>Ambiente</dt><dd x-text="detalhe.ambiente === 'producao' ? 'Produção' : 'Homologação · sem valor fiscal'"></dd></div>
+    </dl>
+    <h3>Descrição do serviço</h3><p class="quebra" x-text="campoDetalhe('discriminacao') || 'Não informada'"></p>
+    <h3>Chave de acesso</h3>
+    <p class="chave sub" x-text="detalhe.chave_acesso"></p>
+    <p x-show="detalhe.substitui_chave" class="sub">Substitui a nota <span class="chave" x-text="detalhe.substitui_chave"></span></p>
+    <p x-show="detalhe.substituida_por_chave" class="sub">Substituída pela nota <span class="chave" x-text="detalhe.substituida_por_chave"></span></p>
+    <div class="acoes-bloco" x-show="detalhe.tem_xml">
+      <a class="btn" :href="'/api/nfse/' + detalhe.id + '/danfse'" target="_blank" rel="noopener">
+        {{ icone('printer') }} DANFSe em PDF
+      </a>
+      <a class="btn secundario" :href="'/api/nfse/' + detalhe.id + '/xml'">
+        {{ icone('file-code') }} XML
+      </a>
+    </div>
+    <p class="ajuda" x-show="!detalhe.tem_xml">O XML desta nota não está disponível. Os dados cadastrados podem ser consultados abaixo.</p>
+    <div class="acoes-bloco" x-show="detalhe.situacao === 'autorizada' && detalhe.pode_cancelar">
+      <button type="button" class="secundario perigo" @click="cancelar()" :disabled="cancelando">
+        {{ icone('circle-alert') }} Cancelar esta NFS-e
+      </button>
+      <a class="btn secundario" :href="'/emissao?substituir=' + detalhe.id">
+        {{ icone('rotate-ccw') }} Substituir
+      </a>
+      <span class="sub">cancelar não volta atrás; substituir emite a nota corrigida e anula esta</span>
+    </div>
+    <template x-if="pedidoEvento">
+      <div class="aviso" :class="pedidoEvento.status === 'rejeitado' ? 'err' : ''">
+        {{ icone('info') }}
+        <div>
+          <b x-text="pedidoEvento.tipo_nome + ' · ' + pedidoEvento.status"></b>
+          <span class="sub" x-show="pedidoEvento.status === 'pendente'"> — na fila; o worker registra em instantes</span>
+          <span x-show="pedidoEvento.mensagem_erro" x-text="' — ' + pedidoEvento.mensagem_erro"></span>
+          <ul x-show="pedidoEvento.erros">
+            <template x-for="e in (pedidoEvento.erros || [])">
+              <li><b x-text="e.codigo"></b> <span x-text="e.descricao"></span></li>
+            </template>
+          </ul>
+        </div>
+      </div>
+    </template>
+    <template x-if="detalhe.eventos.length">
+      <div class="listagem" tabindex="-1" x-data="{eventosPagina:listagemLocal(detalhe.eventos)}" x-effect="eventosPagina.definir(detalhe.eventos)"><h3>Eventos</h3>
+        {{ paginacao('eventosPagina.total','eventosPagina.limite','eventosPagina.offset','eventosPagina.ir','eventosPagina.carregandoLista','eventos da nota','superior','eventosPagina.erroLista','eventosPagina') }}
+        {% call tabela(['Tipo', 'Data', 'Status', 'Motivo', 'Origem']) %}
+          <template x-for="ev in eventosPagina.lista" :key="ev.id">
+            <tr><td><b x-text="ev.tipo_evento"></b> <span x-text="ev.descricao_tipo"></span></td><td x-text="fmtDataHora(ev.data_evento)"></td>
+                <td>{{ pill('ev.status', 'MAPAS.evento') }}</td>
+                <td x-text="(ev.detalhe.codigo_motivo?ev.detalhe.codigo_motivo+' · ':'')+(ev.detalhe.motivo||ev.detalhe.descricao||'')"></td><td x-text="ev.origem"></td></tr>
+          </template>
+        {% endcall %}
+        {{ paginacao('eventosPagina.total','eventosPagina.limite','eventosPagina.offset','eventosPagina.ir','eventosPagina.carregandoLista','eventos da nota') }}
+      </div>
+    </template>
+    <details class="nota-dados-completos"><summary>Todos os dados da nota</summary>
+    <template x-for="(itens, grupo) in detalhe.grupos" :key="grupo">
+      <div><h3 x-text="grupo"></h3>
+        <dl class="pares colunas"><template x-for="i in itens.filter(i => i.valor)" :key="i.campo">
+          <div>{{ par('', 'i.valor', rotulo_x="i.rotulo + (i.tag !== '—' ? ' ('+i.tag+')' : '')") }}</div>
+        </template></dl></div>
+    </template>
+    </details>
+  </div>
+  </template>
+  </div>
+  </dialog>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ estatico('js/notas.js') }}"></script>
+{% endblock %}

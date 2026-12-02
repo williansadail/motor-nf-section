@@ -1,0 +1,676 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, cabecalho_secao, tabela, pill, vazio, painel_detalhe, par, paginacao, identificacao, endereco_dual %}
+{% block conteudo %}
+<div class="emissao-pagina" x-data="emissao()" x-init="iniciar()" x-effect="observarFormulario(); acompanharPreenchimento()">
+
+  {% call cabecalho_pagina('Preencha os dados, verifique as pendências e confira a prévia antes de emitir. Você pode salvar um rascunho incompleto para continuar depois.') %}
+    <button type="button" class="secundario" @click="verificarPreenchimento()" :disabled="!_rascunhosProntos || conferindoPreenchimento || ocupadoFormulario || !!encaminhadoId">{{ icone('circle-check') }} Verificar preenchimento</button>
+    <button type="button" class="secundario" @click="$refs.painelRascunhos.open=true; $refs.painelRascunhos.scrollIntoView({block:'start'})">{{ icone('file-text') }} Meus rascunhos</button>
+    <span class="pill" :class="workerVivo ? 'ok' : 'err'"><template x-if="workerVivo">{{ icone('circle-check') }}</template><template x-if="!workerVivo">{{ icone('circle-alert') }}</template><span x-text="workerVivo ? 'worker ativo' : 'worker parado — a fila não anda'"></span></span>
+  {% endcall %}
+
+  <details class="bloco rascunhos-painel" x-ref="painelRascunhos">
+    <summary>Meus rascunhos <span class="sub" x-text="pgRascunhos.total!==null ? '('+pgRascunhos.total+')' : ''"></span></summary>
+    <p class="sub">Privados ao seu usuário e separados por emitente. Salvar um rascunho permite continuar depois, mesmo com campos incompletos.</p>
+    <form class="sync-busca" @submit.prevent="buscarRascunhos()" aria-label="Pesquisar rascunhos">
+      <label>Título <input type="search" x-model="filtrosRascunhos.q" maxlength="100" placeholder="Pesquisar pelo título"></label>
+      <label>Emitente <select x-model="filtrosRascunhos.empresa_id"><option value="">Todos</option><template x-for="e in empresas" :key="e.id"><option :value="e.id" x-text="e.razao_social"></option></template></select></label>
+      <label>Situação <select x-model="filtrosRascunhos.estado"><option value="rascunho">Em edição</option><option value="arquivado">Arquivados</option><option value="encaminhado">Encaminhados</option></select></label>
+      <button type="submit" class="secundario" :disabled="pgRascunhos.carregandoLista">{{ icone('search') }} Pesquisar</button>
+    </form>
+    <div class="listagem" x-ref="rascunhos" tabindex="-1" :aria-busy="pgRascunhos.carregandoLista">
+      {{ paginacao('pgRascunhos.total','pgRascunhos.limite','pgRascunhos.offset','irRascunhos','pgRascunhos.carregandoLista','rascunhos','superior','pgRascunhos.erroLista','pgRascunhos') }}
+      {% call tabela(['Título','Emitente','Atualizado em','Ações'], vazio_x='pgRascunhos.total!==null && !pgRascunhos.lista.length && !pgRascunhos.carregandoLista', vazio_msg='Nenhum rascunho encontrado com esses filtros.') %}
+        <template x-for="r in pgRascunhos.lista" :key="r.id"><tr>
+          <td><span x-text="r.titulo"></span><small class="sub sync-documento" x-show="r.id===rascunhoId">Aberto neste formulário</small></td>
+          <td x-text="r.empresa"></td><td x-text="fmtDataHora(r.atualizado_em)"></td>
+          <td class="acoes-linha">
+            <button type="button" class="link" x-show="r.estado==='rascunho'" @click="retomarRascunho(r)" :disabled="ocupadoFormulario" :aria-label="'Retomar '+r.titulo">Retomar</button>
+            <button type="button" class="link" x-show="r.estado==='rascunho'" @click="mudarEstadoRascunho(r,'arquivar')" :disabled="ocupadoFormulario" :aria-label="'Arquivar '+r.titulo">Arquivar</button>
+            <button type="button" class="link" x-show="r.estado==='arquivado'" @click="mudarEstadoRascunho(r,'restaurar')" :disabled="ocupadoFormulario" :aria-label="'Restaurar '+r.titulo">Restaurar</button>
+            <button type="button" class="link" x-show="r.solicitacao_id" @click="abrir(r.solicitacao_id)" x-text="'Solicitação #'+r.solicitacao_id"></button>
+          </td>
+        </tr></template>
+      {% endcall %}
+      {{ paginacao('pgRascunhos.total','pgRascunhos.limite','pgRascunhos.offset','irRascunhos','pgRascunhos.carregandoLista','rascunhos') }}
+    </div>
+  </details>
+  <p class="aviso err" x-show="erroRascunho" x-cloak role="alert" x-text="erroRascunho"></p>
+
+  <div class="layout-2col">
+  <form class="coluna-principal" x-ref="formulario" @submit.prevent="emitir()" @focusout="agendarConferencia($event)" novalidate>
+    <section class="bloco rascunho-editor" aria-label="Salvar preenchimento">
+      <label>Título do rascunho <input x-model="tituloRascunho" x-ref="tituloRascunho" maxlength="100" placeholder="Ex.: Serviço de outubro — cliente" :disabled="ocupadoFormulario || !!encaminhadoId"></label>
+      <p class="sub" role="status" :class="alterado ? 'warn' : ''" x-text="estadoSalvamento()"></p>
+      <div class="acoes-bloco">
+        <button type="button" class="secundario" @click="salvarRascunho()" :disabled="!_rascunhosProntos || ocupadoFormulario || !empresaId || !!encaminhadoId">{{ icone('save') }} Salvar rascunho</button>
+        <button type="button" class="link" x-show="rascunhoId && !encaminhadoId" @click="salvarComoNovo()" :disabled="ocupadoFormulario">Salvar como novo</button>
+        <button type="button" class="link" @click="novoRascunho()" :disabled="!_rascunhosProntos || ocupadoFormulario">Novo preenchimento</button>
+        <button type="button" class="link" x-show="encaminhadoId" @click="abrir(encaminhadoId)" x-text="'Ver solicitação #'+encaminhadoId"></button>
+      </div>
+      <p class="ajuda" x-show="!empresaId">Escolha o emitente no passo Prestador para salvar.</p>
+      <p class="ajuda">O rascunho é salvo no sistema quando você clica em Salvar rascunho. Isso não gera nem envia uma nota.</p>
+    </section>
+    <section class="bloco conferencia-emissao" x-show="conferenciaTentada" x-cloak x-ref="conferencia" tabindex="-1" aria-label="Conferência do preenchimento" :aria-busy="conferindoPreenchimento">
+      <h2 x-text="conferindoPreenchimento ? 'Conferindo preenchimento…' : (errosPreenchimento.length ? 'Pendências do preenchimento' : 'Conferência do preenchimento')"></h2>
+      <p role="status" class="sub" x-text="conferindoPreenchimento ? 'Conferindo os dados sem enviar a nota.' : conferenciaDesatualizada ? 'O preenchimento mudou. Verifique novamente para atualizar as pendências.' : erroConferencia ? 'A conferência não foi concluída.' : errosPreenchimento.length ? errosPreenchimento.length+' pendência(s). Selecione um item para corrigir.' : 'Preenchimento conferido. As validações serão repetidas no envio.'"></p>
+      <p class="aviso err" role="alert" x-show="erroConferencia" x-text="erroConferencia"></p>
+      <ul class="pendencias-emissao" x-show="errosPreenchimento.length">
+        <template x-for="(erro,i) in errosPreenchimento" :key="i"><li>
+          <button type="button" class="link" x-show="erro.campo" @click="focarPendencia(erro)"><span x-text="rotuloPendencia(erro)"></span>: <span x-text="erro.mensagem"></span></button>
+          <span x-show="!erro.campo" x-text="erro.mensagem"></span>
+        </li></template>
+      </ul>
+      <details x-show="avisosPreenchimento.length"><summary>Avisos para conferência <span x-text="'('+avisosPreenchimento.length+')'"></span></summary><ul><template x-for="(aviso,i) in avisosPreenchimento" :key="i"><li x-text="aviso"></li></template></ul></details>
+      <div class="acoes-bloco"><button type="button" class="secundario" @click="verificarPreenchimento()" :disabled="conferindoPreenchimento || ocupadoFormulario || !!encaminhadoId">Verificar novamente</button><span class="ajuda">Salvar rascunho continua disponível com campos incompletos.</span></div>
+    </section>
+    <fieldset class="emissao-campos" :disabled="!_rascunhosProntos || ocupadoFormulario || !!encaminhadoId">
+    <legend class="sr-only">Dados da emissão</legend>
+    <div class="grupo-barra">
+      <span class="sub">Os grupos podem ser recolhidos. Campos com * são obrigatórios para emitir; rascunhos podem ficar incompletos.</span>
+      <span class="espaco"></span>
+      <button type="button" class="link" @click="abrirTodos(true)">{{ icone('chevrons-down') }} expandir todos</button>
+      <button type="button" class="link" @click="abrirTodos(false)">{{ icone('chevrons-up') }} recolher todos</button>
+    </div>
+
+    <!-- Substituição: só aparece quando a emissão nasceu de "substituir" -->
+    <template x-if="subst">
+      <fieldset class="secao destaque" data-grupo-emissao="substituicao">
+        <legend>{{ icone('rotate-ccw') }} Substituição de NFS-e</legend>
+        <p class="descricao">Esta emissão substitui a nota abaixo. Assim que ela for autorizada, o
+          evento de cancelamento por substituição entra na fila para a original — nesta ordem, para
+          a operação nunca ficar sem nota válida. Optante do Simples não pode mudar tomador, competência nem valor (E0061).</p>
+        <div class="grid">
+          <label class="largo">NFS-e substituída
+            <input :value="subst.chave_substituida" readonly class="mono">
+            <span class="ajuda" x-text="subst.rotulo"></span></label>
+          <label><span class="req">Motivo</span>
+            <select x-model="subst.motivo" required x-campo-emissao>
+              <template x-for="m in motivosSubst" :key="m.codigo">
+                <option :value="m.codigo" x-text="m.codigo+' — '+m.descricao"></option>
+              </template>
+            </select></label>
+          <label class="medio">Descrição do motivo
+            <input x-model="subst.descricao_motivo" maxlength="255" placeholder="opcional, de 15 a 255 caracteres" x-campo-emissao>
+            <span class="ajuda">vai no evento, não na nota</span></label>
+          <div class="acoes-bloco largo">
+            <button type="button" class="secundario" @click="subst=null; xmlPrevia=''">Cancelar a substituição</button>
+            <span class="sub">vira uma emissão comum</span>
+          </div>
+        </div>
+      </fieldset>
+    </template>
+
+    <!-- 0. Informações gerais -->
+    <details class="secao grupo" data-grupo-emissao="geral" :open="grupoAberto('geral')" @toggle="lembrarGrupo('geral', $event.target.open)">
+      <summary><span class="passo">0</span><span class="titulo">Informações gerais</span><span class="resumo-grupo" x-text="resumoGeral()"></span></summary>
+      <div class="grid">
+        <label class="medio">Preencher as informações de IBS/CBS?
+          <select :value="ibscbs ? 'sim' : 'nao'" @change="alternarIbscbs($event.target.value === 'sim')"><option value="nao">Não</option><option value="sim">Sim</option></select>
+          <span class="ajuda">o grupo IBS/CBS é opcional no leiaute em produção e o SEFIN ainda autoriza a nota sem ele; com "Sim" aparecem os campos condicionais nos passos 2, 3 e 4.3</span>
+        </label>
+        <template x-if="ibscbs">
+          <label class="medio">A operação se trata de uma compra governamental?
+            <select :value="ibscbs.compraGov ? 'sim' : 'nao'" @change="ibscbs.compraGov = ($event.target.value === 'sim'); if (!ibscbs.compraGov) ibscbs.tipo_ente_governamental = ''"><option value="nao">Não</option><option value="sim">Sim</option></select>
+            <span class="ajuda">o adquirente é ente da administração pública direta (União, Estado, Distrito Federal ou Município)</span>
+          </label>
+        </template>
+        <template x-if="ibscbs && ibscbs.compraGov">
+          <label><span class="req">Tipo de ente governamental</span>
+            <select x-model="ibscbs.tipo_ente_governamental" required x-campo-emissao>
+              <option value="">— escolha —</option>
+              <template x-for="o in tabelas.tp_ente_gov" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template>
+            </select></label>
+        </template>
+      </div>
+    </details>
+
+    <!-- 1. Prestador -->
+    <details class="secao grupo" data-grupo-emissao="prestador" :open="grupoAberto('prestador')" @toggle="lembrarGrupo('prestador', $event.target.open)">
+      <summary><span class="passo">1</span><span class="titulo">Prestador</span><span class="resumo-grupo" x-text="empresa ? empresa.razao_social : 'escolha a empresa'"></span></summary>
+      <div class="grid">
+        <label class="largo"><span class="req">Emitente</span>
+          <select x-campo-emissao="'empresa_id'" :value="empresaId" @change="pedirTrocaEmpresa($event.target.value,$event.target)" required>
+            <option value="">selecione…</option>
+            <template x-for="e in empresas" :key="e.id"><option :value="e.id" x-text="e.razao_social+' — '+fmtCnpj(e.cnpj)+(e.pode_emitir?'':' (emissão desabilitada)')"></option></template>
+          </select>
+        </label>
+      </div>
+      <template x-if="empresa">
+        <div>
+          <div class="linha">
+            <span class="pill" :class="empresa.emissao_simulada ? 'warn' : (empresa.ambiente_emissao==='producao' ? 'err' : 'info')" x-text="empresa.emissao_simulada ? 'modo simulado — não transmite' : (empresa.ambiente_emissao==='producao' ? 'PRODUÇÃO — nota com valor fiscal' : 'produção restrita (homologação)')"></span>
+            <span class="pill" x-text="'série '+empresa.serie_dps+' · próxima DPS nº '+(seq.ultimo_numero+1)"></span>
+          </div>
+          <dl class="pares">
+            <dt>Endereço do emitente</dt><dd x-text="enderecoEmpresa()"></dd>
+            <dt>Opção no Simples Nacional</dt><dd x-text="rotuloSimples()"></dd>
+            <dt>Regime de apuração no Simples</dt><dd x-text="rotuloApuracaoSN()"></dd>
+            <dt>Regime especial (cadastro)</dt><dd x-text="rotuloTabela('reg_esp_trib', empresa.regime_especial || '0')"></dd>
+            <dt>Inscrição municipal</dt><dd x-text="empresa.inscricao_municipal ? empresa.inscricao_municipal + (empresa.informar_im ? '' : ' (não vai na DPS — E0120)') : 'sem IM'"></dd>
+          </dl>
+        </div>
+      </template>
+      <div class="aviso err" x-show="empresa && !empresa.pode_emitir">{{ icone('circle-alert') }}<span>Emissão desabilitada para esta empresa. Habilite em <a href="/empresas">Empresas → editar</a> (exige certificado do próprio CNPJ e município IBGE).</span></div>
+      <div class="aviso warn" x-show="empresa && empresa.pode_emitir && !empresa.servicos.length">{{ icone('triangle-alert') }}<span>Nenhum serviço autorizado. Cadastre os códigos de tributação nacional em <a href="/empresas">Empresas → editar</a>.</span></div>
+    </details>
+
+    <!-- 2. Tomador -->
+    <details class="secao grupo" data-grupo-emissao="tomador" :open="grupoAberto('tomador')" @toggle="lembrarGrupo('tomador', $event.target.open)">
+      <summary><span class="passo">2</span><span class="titulo">Tomador, destinatário e intermediário</span><span class="resumo-grupo" x-text="resumoTomador()"></span></summary>
+      <p class="descricao">Identifique o tomador sempre que ele for conhecido: em vários serviços ele define o local de incidência do ISS e é condição para cancelamento automático. Tomador pessoa jurídica exige endereço. Na reforma tributária o tomador é o <b>adquirente</b> (quem contrata e paga); quem recebe o serviço, se for outra pessoa, é o <b>destinatário</b>.</p>
+      <div class="grid">
+        <label class="medio">Cadastro de empresas <input x-pessoa.tomador="empresaId" @pessoa-escolhida="aplicarPessoa('tomador', $event.detail)" placeholder="nome ou CPF/CNPJ cadastrado" :disabled="!empresaId"><span class="ajuda">escolher preenche tudo abaixo; quem não está no cadastro entra nele ao emitir</span></label>
+        {{ identificacao('p.tomador', 'tomadorOnde', 'somente números · vazio = sem tomador', validacao=True) }}
+        <div class="campo" x-show="tomadorOnde==='br'">
+          <span class="rotulo">Base de tomadores</span>
+          <button type="button" class="secundario" @click="buscarTomador()" :disabled="!empresaId || busca.ocupado || (p.tomador.documento||'').replace(/\D/g,'').length < 11">{{ icone('search') }} <span x-text="busca.ocupado ? 'Buscando…' : 'Buscar na base'"></span></button>
+          <span class="ajuda" x-text="busca.origem ? ('preenchido a partir de: '+busca.origem) : 'histórico de emissões, notas indexadas e cartão CNPJ; se não encontrar, preencha e o cadastro fica gravado com a nota'"></span>
+        </div>
+        <label class="medio">Nome ou razão social <input x-model="p.tomador.nome" maxlength="300" autocomplete="off" x-campo-emissao></label>
+        <label>E-mail <input x-model="p.tomador.email" type="email" x-campo-emissao></label>
+        <label>Telefone <input x-model="p.tomador.telefone" inputmode="tel" placeholder="DDD + número" x-campo-emissao></label>
+        <label x-show="tomadorOnde==='br'">Inscrição municipal <input x-model="p.tomador.inscricao_municipal" x-campo-emissao></label>
+      </div>
+      <div class="subsecao">
+        <label class="marcar"><input type="checkbox" x-model="comEndereco" x-campo-emissao> Informar endereço do tomador
+          <span class="ajuda" x-show="tomadorOnde==='br' && (p.tomador.documento||'').replace(/\D/g,'').length===14">(obrigatório para CNPJ — regra E0235)</span>
+          <span class="ajuda" x-show="indOpExigeTomador()">(obrigatório para o indicador de operação escolhido — E0234)</span>
+          <span class="ajuda" x-show="tomadorOnde!=='br'">(no exterior: país, código postal, cidade e estado; ativa a exportação de serviço)</span></label>
+        <template x-if="comEndereco">
+          <div class="grid aninhado">
+            {{ endereco_dual('p.tomador.endereco', 'tomadorOnde', validacao=True) }}
+          </div>
+        </template>
+      </div>
+
+      <template x-if="ibscbs">
+        <div class="subsecao">
+          <div class="grid">
+            <label class="largo">Para fins de apuração do IBS/CBS, o destinatário é o próprio adquirente (tomador)?
+              <select x-model="ibscbs.ind_dest" x-campo-emissao><option value="0">Sim — é o próprio tomador</option><option value="1">Não — é outra pessoa, informar abaixo</option></select>
+              <span class="ajuda">adquirente é quem contrata e paga; destinatário é quem efetivamente recebe o serviço. Só se identifica quando é outro (E0910)</span></label>
+          </div>
+          <template x-if="ibscbs.ind_dest === '1'">
+            <div class="grid aninhado">
+              <label class="medio">Cadastro de empresas <input x-pessoa.destinatario="empresaId" @pessoa-escolhida="aplicarPessoa('destinatario', $event.detail)" placeholder="nome ou CPF/CNPJ cadastrado"></label>
+              {{ identificacao('ibscbs.destinatario', 'destOnde', validacao=True) }}
+              <label class="medio"><span class="req">Nome</span> <input x-model="ibscbs.destinatario.nome" maxlength="150" x-campo-emissao></label>
+              <label>E-mail <input x-model="ibscbs.destinatario.email" type="email" x-campo-emissao></label>
+              <label>Telefone <input x-model="ibscbs.destinatario.telefone" inputmode="tel" x-campo-emissao></label>
+              <label class="marcar largo"><input type="checkbox" x-model="destComEndereco" x-campo-emissao> Informar endereço do destinatário</label>
+              <template x-if="destComEndereco">
+                <div class="grid largo">
+                  {{ endereco_dual('ibscbs.destinatario.endereco', 'destOnde', validacao=True) }}
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <div class="subsecao">
+        <label class="marcar"><input type="checkbox" x-model="comIntermediario" x-campo-emissao> Há intermediário na operação <span class="ajuda">só quando alguém efetivamente intermedeia o serviço</span></label>
+        <template x-if="comIntermediario">
+          <div class="grid aninhado">
+            <label class="medio">Cadastro de empresas <input x-pessoa.intermediario="empresaId" @pessoa-escolhida="aplicarPessoa('intermediario', $event.detail)" placeholder="nome ou CPF/CNPJ cadastrado"></label>
+            {{ identificacao('interm', 'intermOnde', validacao=True) }}
+            <label class="medio">Nome do intermediário <input x-model="interm.nome" maxlength="300" x-campo-emissao></label>
+            <label>E-mail <input x-model="interm.email" type="email" x-campo-emissao></label>
+            <label>Telefone <input x-model="interm.telefone" inputmode="tel" placeholder="DDD + número" x-campo-emissao></label>
+            <label x-show="intermOnde==='br'">Inscrição municipal <input x-model="interm.inscricao_municipal" x-campo-emissao></label>
+            <label class="marcar largo"><input type="checkbox" x-model="intermComEndereco" x-campo-emissao> Informar endereço do intermediário
+              <span class="ajuda" x-show="intermOnde==='br' && (interm.documento||'').replace(/\D/g,'').length===14">(obrigatório para CNPJ — regra E1388)</span>
+              <span class="ajuda" x-show="p.tributacao_municipal.tipo_retencao_issqn==='3'">(obrigatório e nacional quando o ISS é retido pelo intermediário — E0293)</span></label>
+            <template x-if="intermComEndereco">
+              <div class="grid largo">
+                {{ endereco_dual('interm.endereco', 'intermOnde', validacao=True) }}
+              </div>
+            </template>
+          </div>
+        </template>
+      </div>
+    </details>
+
+    <!-- 3. Serviço -->
+    <details class="secao grupo" data-grupo-emissao="servico" :open="grupoAberto('servico')" @toggle="lembrarGrupo('servico', $event.target.open)">
+      <summary><span class="passo">3</span><span class="titulo">Serviço</span><span class="resumo-grupo" x-text="resumoServico()"></span></summary>
+      <div class="grid">
+        <label class="medio"><span class="req">Serviço pré-cadastrado</span>
+          <select x-model="servicoId" required @change="escolherServico()" x-campo-emissao>
+            <option value="">selecione…</option>
+            <template x-for="s in (empresa ? empresa.servicos : [])" :key="s.id"><option :value="String(s.id)" x-text="fmtSubitem(s.codigo_tributacao_nacional)+(s.descricao?' — '+s.descricao:'')"></option></template>
+          </select>
+          <span class="ajuda">cadastrados em Empresas → serviços autorizados; preenche os dois códigos ao lado</span>
+        </label>
+        <label>Serviço autorizado (cTribNac) <input :value="fmtSubitem(p.servico.codigo_tributacao_nacional)" readonly class="mono"></label>
+        <label>Código municipal (cTribMun) <input x-model="p.servico.codigo_tributacao_municipal" maxlength="3" placeholder="3 dígitos · BH exige" x-campo-emissao><span class="ajuda">vem do cadastro do serviço; ajuste se o município exigir outro</span></label>
+        <label>Competência <input type="date" x-model="p.competencia" :max="hoje()" x-campo-emissao><span class="ajuda">data em que o serviço foi prestado; vazio = hoje</span></label>
+        <label class="medio">Município da prestação <input x-municipio="p.servico.municipio_prestacao" :placeholder="empresa ? 'vazio = o do prestador ('+empresa.codigo_municipio+')' : 'nome da cidade ou código IBGE'" :disabled="!!p.servico.pais_prestacao" x-campo-emissao><span class="ajuda">onde o serviço foi executado; vazio = município do prestador</span></label>
+        <label>País da prestação (exterior) <input x-model="p.servico.pais_prestacao" maxlength="2" placeholder="ISO 2 · vazio = Brasil" x-campo-emissao><span class="ajuda">só quando o serviço é executado fora do Brasil; ativa a exportação</span></label>
+        <label class="medio"><span :class="{req: exigeNbs()}">Item da NBS correspondente ao serviço</span>
+          <input x-model="nbsBusca" @input.debounce.250ms="buscarNbs()" @focus="buscarNbs()" placeholder="código (1.1502.10.00) ou palavras da descrição" aria-label="Buscar item da NBS" x-campo-emissao>
+          <span class="ajuda">Nomenclatura Brasileira de Serviços · os itens correlacionados ao subitem vêm primeiro (Anexo VIII)</span>
+        </label>
+        <label class="medio">Opções da NBS
+          <select @change="escolherNbs($event.target.value)" :disabled="!nbsSugestoes.length">
+            <option value="" x-text="nbsSugestoes.length ? ('— '+nbsSugestoes.length+' item(ns) —') : '— selecione o serviço ou digite para buscar —'"></option>
+            <template x-for="n in nbsSugestoes" :key="n.codigo"><option :value="n.codigo" x-text="n.codigo_formatado+' — '+n.descricao.slice(0,100)+(n.correlacionado ? '' : ' (fora da correlação do subitem)')"></option></template>
+          </select>
+        
+          <span class="ajuda"><span class="dica" x-text="p.servico.nbs ? ('NBS '+fmtNbs(p.servico.nbs)+(nbsDescricao ? ' · '+nbsDescricao.slice(0,80) : '')) : (exigeNbs() ? 'obrigatório em exportação de serviço (E0318)' : 'o leiaute da reforma tributária prevê o item como obrigatório')"></span><span class="dica" x-show="p.servico.nbs"><a href="#" @click.prevent="p.servico.nbs=''; nbsDescricao=''">limpar</a></span></span></label>
+        <template x-if="ibscbs">
+          <label class="largo"><span class="req">Código indicador da operação (cIndOp)</span>
+            <select x-model="ibscbs.cind_op" required @change="aoTrocarIndOp()" x-campo-emissao>
+              <option value="">— escolha —</option>
+              <template x-for="o in tabelas.ind_op" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' · '+o.tipo+' — '+o.local"></option></template>
+            </select>
+          <span class="ajuda"><span class="dica">Anexo VII v1.02 · onde a operação se considera ocorrida (art. 11 da LC 214/2025); sugerido pelo subitem</span><span class="dica alerta" x-show="indOpExigeTomador() && !(p.tomador.documento||p.tomador.nif||(tomadorOnde==='semnif'))">este indicador exige o tomador/adquirente identificado, com endereço (E0187/E0234)</span></span></label>
+        </template>
+        <template x-if="mostrarTpOper()">
+          <label class="medio"><span class="req">Tipo de operação (tpOper)</span>
+            <select x-model="ibscbs.tipo_operacao" required x-campo-emissao>
+              <option value="">— escolha —</option>
+              <template x-for="o in tabelas.tp_oper" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template>
+            </select>
+            <span class="ajuda" x-text="ibscbs.compraGov ? 'exigido em compra governamental (E0903)' : 'exigido nos subitens 25.05, 15.09, 17.12 e 10.05 (E0903)'"></span></label>
+        </template>
+        <template x-if="mostrarTpOper() && ['2','3'].includes(ibscbs.tipo_operacao)">
+          <label class="largo"><span class="req">NFS-e referenciadas</span>
+            <textarea x-model="ibscbs.nfse_referenciadas" rows="2" class="mono" placeholder="chaves de acesso de 50 dígitos, separadas por vírgula" x-campo-emissao></textarea>
+            <span class="ajuda">obrigatórias nos tipos 2 e 3 (E0905); até 99 chaves</span></label>
+        </template>
+        <label class="largo"><span class="req">Discriminação do serviço</span> <textarea x-model="p.servico.descricao" rows="3" required placeholder="objeto, escopo, período, referência contratual" x-campo-emissao></textarea></label>
+        <label>Resp. técnica (ART/RRT/DRT) <input x-model="p.servico.responsabilidade_tecnica" maxlength="40" x-campo-emissao></label>
+        <label>Documento de referência <input x-model="p.servico.documento_referencia" maxlength="255" placeholder="contrato, OS, medição" x-campo-emissao></label>
+        <label>Nº do pedido / ordem de compra (xPed) <input x-model="p.servico.numero_pedido" maxlength="60" placeholder="operações B2B" x-campo-emissao></label>
+        <label>Itens do pedido (xItemPed) <input x-model="p.servico.itens_pedido" placeholder="separados por vírgula · até 99" :disabled="!p.servico.numero_pedido" x-campo-emissao></label>
+        <label class="largo">Informações complementares (xInfComp) <input x-model="p.servico.informacoes_complementares" placeholder="mensagens legais, observações" x-campo-emissao></label>
+      </div>
+
+      <template x-if="indOpImovel() && !construcaoCivil()">
+        <div class="subsecao">
+          <h3>Imóvel da operação</h3>
+          <p class="ajuda">Indicador de operação com imóvel: o SEFIN exige identificar o imóvel (E0932). Na construção civil o imóvel é a obra (E0931).</p>
+          <div class="grid">
+            <label>Identificar o imóvel por <select x-model="ibscbs.imovelModo" x-campo-emissao><option value="endereco">endereço</option><option value="cib">CIB</option></select></label>
+            <label>Inscrição imobiliária <input x-model="ibscbs.imovel.inscricao_imobiliaria" placeholder="opcional" x-campo-emissao></label>
+            <template x-if="ibscbs.imovelModo==='cib'"><label>CIB <input x-model="ibscbs.imovel.cib" maxlength="8" placeholder="7 + DV" x-campo-emissao></label></template>
+            <template x-if="ibscbs.imovelModo==='endereco'">
+              <div class="grid largo">
+                <label>CEP <input x-model="ibscbs.imovel.endereco.cep" x-cep="ibscbs.imovel.endereco" maxlength="9" inputmode="numeric" x-campo-emissao><span class="ajuda">preenche logradouro e bairro</span></label>
+                <label class="medio">Logradouro <input x-model="ibscbs.imovel.endereco.logradouro" x-campo-emissao></label>
+                <label>Número <input x-model="ibscbs.imovel.endereco.numero" x-campo-emissao></label>
+                <label>Complemento <input x-model="ibscbs.imovel.endereco.complemento" x-campo-emissao></label>
+                <label>Bairro <input x-model="ibscbs.imovel.endereco.bairro" x-campo-emissao></label>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <div class="subsecao">
+        <label class="marcar"><input type="checkbox" x-model="comObra" :disabled="obraObrigatoria()" x-campo-emissao> Serviço vinculado a obra
+          <span class="ajuda alerta" x-show="obraObrigatoria()">obrigatório para este subitem (ANEXO I, E0370)</span>
+          <span class="ajuda" x-show="!obraObrigatoria()">apenas 07.02, 07.04 a 07.08, 07.17, 07.19 e 14.14.03/04 — fora deles o SEFIN rejeita (E0372)</span>
+        </label>
+        <template x-if="comObra">
+          <div class="grid aninhado">
+            <label>Identificar a obra por
+              <select x-model="obraModo" x-campo-emissao><option value="endereco">endereço</option><option value="codigo_obra">código da obra (prefeitura)</option><option value="cib">CIB</option></select>
+            </label>
+            <label>Inscrição imobiliária <input x-model="obra.inscricao_imobiliaria" placeholder="opcional" x-campo-emissao></label>
+            <template x-if="obraModo==='codigo_obra'"><label>Código da obra <input x-model="obra.codigo_obra" x-campo-emissao></label></template>
+            <template x-if="obraModo==='cib'"><label>CIB <input x-model="obra.cib" maxlength="8" placeholder="7 + DV" x-campo-emissao></label></template>
+            <template x-if="obraModo==='endereco'">
+              <div class="grid largo">
+                <label>CEP <input x-model="obra.endereco.cep" x-cep="obra.endereco" maxlength="9" inputmode="numeric" x-campo-emissao><span class="ajuda">preenche logradouro e bairro; deve pertencer ao município da prestação</span></label>
+                <label class="medio">Logradouro <input x-model="obra.endereco.logradouro" x-campo-emissao></label>
+                <label>Número <input x-model="obra.endereco.numero" x-campo-emissao></label>
+                <label>Complemento <input x-model="obra.endereco.complemento" x-campo-emissao></label>
+                <label>Bairro <input x-model="obra.endereco.bairro" x-campo-emissao></label>
+              </div>
+            </template>
+          </div>
+        </template>
+      </div>
+      <div class="subsecao" x-show="exportacao()">
+        <h3>Comércio exterior (exportação de serviço)</h3>
+        <p class="ajuda">Obrigatório quando há tomador ou intermediário no exterior, prestação no exterior ou tributação "exportação de serviço" (regra E0330). Com exterior, o item da NBS também é obrigatório (E0318).</p>
+        <div class="grid">
+          <label><span class="req">Modo de prestação</span>
+            <select x-model="comExt.modo_prestacao" x-campo-emissao><template x-for="o in MODOS_PRESTACAO" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template></select></label>
+          <label><span class="req">Vínculo entre as partes</span>
+            <select x-model="comExt.vinculo" x-campo-emissao><template x-for="o in VINCULOS" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template></select></label>
+          <label><span class="req">Moeda (ISO 4217 numérico)</span> <input x-model="comExt.moeda" maxlength="3" inputmode="numeric" placeholder="840 = USD · 978 = EUR" x-campo-emissao></label>
+          <label><span class="req">Valor na moeda</span> <input x-moeda="comExt.valor_moeda" placeholder="0,00" x-campo-emissao></label>
+          <label class="medio">Apoio ao comércio exterior — prestador
+            <select x-model="comExt.mecanismo_prestador" x-campo-emissao><template x-for="o in MEC_PRESTADOR" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template></select></label>
+          <label class="medio">Apoio ao comércio exterior — tomador
+            <select x-model="comExt.mecanismo_tomador" x-campo-emissao><template x-for="o in MEC_TOMADOR" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template></select></label>
+          <label>Movimentação temporária de bens
+            <select x-model="comExt.movimentacao_bens" x-campo-emissao><template x-for="o in MOV_BENS" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template></select></label>
+          <label>Nº da Declaração de Importação <input x-model="comExt.numero_di" maxlength="12" x-campo-emissao></label>
+          <label>Nº do Registro de Exportação <input x-model="comExt.numero_re" maxlength="12" x-campo-emissao></label>
+          <label>Compartilhar com o MDIC <select x-model="comExt.enviar_mdic" x-campo-emissao><option value="0">não</option><option value="1">sim</option></select></label>
+        </div>
+      </div>
+    </details>
+
+    <!-- 4. Valores -->
+    <details class="secao grupo" data-grupo-emissao="valores" :open="grupoAberto('valores')" @toggle="lembrarGrupo('valores', $event.target.open)">
+      <summary><span class="passo">4</span><span class="titulo">Valores e deduções</span><span class="resumo-grupo" x-text="resumoValores()"></span></summary>
+      <div class="grid">
+        <label><span class="req">Valor do serviço (R$)</span> <input x-moeda="p.valores.valor_servico" required placeholder="0,00" x-campo-emissao></label>
+        <label>Desconto incondicionado (R$) <input x-moeda="p.valores.desconto_incondicionado" placeholder="0,00" x-campo-emissao><span class="ajuda">reduz a base do ISS</span></label>
+        <label>Desconto condicionado (R$) <input x-moeda="p.valores.desconto_condicionado" placeholder="0,00" x-campo-emissao><span class="ajuda">não reduz a base</span></label>
+        <template x-if="comIntermediario">
+          <label>Valor recebido pelo intermediário (R$) <input x-moeda="p.valores.valor_recebido" placeholder="0,00" x-campo-emissao><span class="ajuda">vReceb · parcela do valor do serviço que o intermediário recebeu</span></label>
+        </template>
+        <label class="medio">Será aplicado algum tipo de dedução/redução à base de cálculo do ISSQN?
+          <select x-model="deducaoModo" :disabled="semTributacao()" x-campo-emissao><option value="nenhuma">Não</option><option value="valor">Sim — por valor</option><option value="documentos">Sim — por documentos</option></select>
+          <span class="ajuda">depende do que o município de incidência permite na competência (o SEFIN valida, E0449); BH exige "por documentos" em 7.02, 7.05, 9.01, 10.xx e 17.06</span>
+        </label>
+        <template x-if="deducaoModo==='valor'"><label>Valor deduzido (R$) <input x-moeda="p.valores.deducao_valor" placeholder="0,00" x-campo-emissao></label></template>
+      </div>
+      <template x-if="deducaoModo==='documentos'">
+        <div class="subsecao">
+          <div class="linha"><h3>Documentos de dedução</h3><span class="espaco"></span><button type="button" class="secundario btn-sm" @click="docs.push(novoDoc())">{{ icone('plus') }} adicionar documento</button></div>
+          {{ vazio('Nenhum documento. Adicione as notas de materiais, subempreitadas etc.', x_show='!docs.length', compacto=True) }}
+          <template x-for="(d, i) in docs" :key="i">
+            <div class="grid aninhado">
+              <div class="largo linha"><b x-text="'Documento '+(i+1)"></b><span class="espaco"></span><button type="button" class="link" @click="docs.splice(i,1)">{{ icone('trash') }} remover</button></div>
+              <label>Tipo de documento
+                <select x-model="d.tipo_documento" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'tipo_documento')"><option value="nfe">NF-e (chave de 44)</option><option value="nfse">NFS-e nacional (chave de 50)</option><option value="nfse_municipal">NFS-e municipal</option><option value="nf_nfs">NF/NFS em papel</option><option value="fiscal">outro documento fiscal</option><option value="nao_fiscal">documento não fiscal</option></select>
+              </label>
+              <template x-if="d.tipo_documento==='nfe'||d.tipo_documento==='nfse'"><label class="medio">Chave de acesso <input x-model="d.chave" class="mono" inputmode="numeric" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'chave')"></label></template>
+              <template x-if="d.tipo_documento==='nfse_municipal'"><label>Município (IBGE) <input x-model="d.municipio" maxlength="7" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'municipio')"></label></template>
+              <template x-if="d.tipo_documento!=='nfe'&&d.tipo_documento!=='nfse'"><label>Número <input x-model="d.numero" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'numero')"></label></template>
+              <template x-if="d.tipo_documento==='nfse_municipal'"><label>Código de verificação <input x-model="d.codigo_verificacao" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'codigo_verificacao')"></label></template>
+              <template x-if="d.tipo_documento==='nf_nfs'"><label>Modelo <input x-model="d.modelo" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'modelo')"></label></template>
+              <template x-if="d.tipo_documento==='nf_nfs'"><label>Série <input x-model="d.serie" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'serie')"></label></template>
+              <label>Natureza da dedução
+                <select x-model="d.tipo_deducao" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'tipo_deducao')"><option value="2">2 — materiais</option><option value="8">8 — subempreitada de mão de obra</option><option value="7">7 — serviços</option><option value="1">1 — alimentação / frigobar</option><option value="3">3 — produção externa</option><option value="4">4 — reembolso de despesas</option><option value="5">5 — repasse consorciado</option><option value="6">6 — repasse plano de saúde</option><option value="9">9 — profissional parceiro</option><option value="99">99 — outras</option></select>
+              </label>
+              <template x-if="d.tipo_deducao==='99'"><label>Descrição (outras) <input x-model="d.descricao_outras" maxlength="150" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'descricao_outras')"></label></template>
+              <label>Data de emissão <input type="date" x-model="d.data_emissao" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'data_emissao')"></label>
+              <label>Valor do documento (R$) <input x-moeda="d.valor_dedutivel" placeholder="0,00" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'valor_dedutivel')"></label>
+              <label>Valor deduzido nesta nota (R$) <input x-moeda="d.valor_deducao" placeholder="0,00" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'valor_deducao')"></label>
+              <label>Fornecedor — CNPJ/CPF <input x-model="d.fornecedor_documento" inputmode="numeric" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'fornecedor_documento')"></label>
+              <label class="medio">Fornecedor — nome <input x-model="d.fornecedor_nome" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'fornecedor_nome')"></label>
+              <template x-if="(d.fornecedor_documento||'').replace(/\D/g,'').length>0">
+                <div class="grid largo">
+                  <p class="ajuda largo">Fornecedor com CNPJ/CPF exige endereço nacional (regra E0492).</p>
+                    <label>CEP <input x-model="d.fornecedor_cep" x-cep:fornecedor_="d" maxlength="9" inputmode="numeric" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'fornecedor_cep')"><span class="ajuda">preenche o endereço</span></label>
+                    <label class="medio">Logradouro <input x-model="d.fornecedor_logradouro" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'fornecedor_logradouro')"></label>
+                    <label>Número <input x-model="d.fornecedor_numero" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'fornecedor_numero')"></label>
+                    <label>Bairro <input x-model="d.fornecedor_bairro" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'fornecedor_bairro')"></label>
+                    <label class="medio">Município (IBGE) <input x-municipio="d.fornecedor_codigo_municipio" placeholder="nome da cidade ou código IBGE" x-campo-emissao="campoDocumentoEmissao('valores.deducao_documentos',i,'fornecedor_codigo_municipio')"></label>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </template>
+    </details>
+
+    <!-- 4.1 Tributação municipal -->
+    <details class="secao grupo" data-grupo-emissao="municipal" :open="grupoAberto('municipal')" @toggle="lembrarGrupo('municipal', $event.target.open)">
+      <summary><span class="passo">4.1</span><span class="titulo">Tributação municipal (ISSQN)</span><span class="resumo-grupo" x-text="resumoMunicipal()"></span></summary>
+      <div class="grid">
+        <label class="medio">Tributação do ISSQN sobre o serviço prestado
+          <select x-model="p.tributacao_municipal.tributacao_issqn" @change="aoTrocarTributacao()" x-campo-emissao><option value="1">Operação tributável</option><option value="2">Imunidade</option><option value="3">Exportação de serviço</option><option value="4">Não incidência</option></select>
+        
+          <span class="ajuda"><span class="dica" x-show="semTributacao()">sem retenção, alíquota, dedução, benefício municipal nem suspensão (E0580/E0602/E0435/E0533/E0585)</span><span class="dica alerta" x-show="p.tributacao_municipal.tributacao_issqn==='4' && p.servico.codigo_tributacao_nacional && p.servico.codigo_tributacao_nacional!=='990101'">não incidência só é aceita para 99.01.01 ou para subitens que o município parametrizou assim</span></span></label>
+        <template x-if="p.tributacao_municipal.tributacao_issqn==='2'">
+          <label>Tipo de imunidade
+            <select x-model="p.tributacao_municipal.tipo_imunidade" @change="aoTrocarTributacao()" x-campo-emissao><option value="0">0 — imunidade genérica</option><option value="1">1 — patrimônio, renda ou serviços entre entes</option><option value="2">2 — templos</option><option value="3">3 — partidos, sindicatos, educação e assistência</option><option value="4">4 — livros, jornais e periódicos</option><option value="5">5 — fonogramas e videofonogramas</option></select>
+          </label>
+        </template>
+        <template x-if="p.tributacao_municipal.tributacao_issqn==='3'">
+          <label>País do resultado (cPaisResult) <input x-model="p.tributacao_municipal.pais_resultado" maxlength="2" placeholder="ISO 2 · ex.: US" x-campo-emissao><span class="ajuda">obrigatório quando todos os locais estão no Brasil; o bloco de comércio exterior está no passo 3</span></label>
+        </template>
+        <label class="medio"><span class="req">Regime especial de tributação</span>
+          <select x-model="p.tributacao_municipal.regime_especial" required x-campo-emissao>
+            <template x-for="o in tabelas.reg_esp_trib" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template>
+          </select>
+          <span class="ajuda">padrão: o do cadastro da empresa; com imunidade, exportação ou não incidência deve ser "Nenhum" (E0172)</span>
+        </label>
+        <label class="medio">A exigibilidade do recolhimento do ISSQN nesta operação está suspensa?
+          <select x-model="exig.ativa" :disabled="semTributacao()" x-campo-emissao><option value="nao">Não</option><option value="sim">Sim</option></select>
+        </label>
+        <template x-if="exig.ativa==='sim'"><label>Tipo de suspensão <select x-model="exig.tipo" x-campo-emissao><option value="1">1 — decisão judicial</option><option value="2">2 — processo administrativo</option></select></label></template>
+        <template x-if="exig.ativa==='sim'"><label>Nº do processo <input x-model="exig.processo" maxlength="30" placeholder="até 30 dígitos" x-campo-emissao></label></template>
+        <label class="medio">Há retenção do ISSQN pelo tomador ou pelo intermediário?
+          <select x-model="p.tributacao_municipal.tipo_retencao_issqn" :disabled="semTributacao()" x-campo-emissao><option value="1">Não</option><option value="2">Sim — retido pelo tomador</option><option value="3">Sim — retido pelo intermediário</option></select>
+        
+          <span class="ajuda"><span class="dica alerta" x-show="!semTributacao() && p.tributacao_municipal.tipo_retencao_issqn==='1'">confira natureza do serviço, tomador e regra municipal antes de manter "Não"</span><span class="dica" x-show="p.tributacao_municipal.tipo_retencao_issqn==='3'">exige intermediário com CNPJ/CPF e endereço nacional (E0264/E0293)</span></span></label>
+        <label class="medio">Este serviço está amparado por algum benefício municipal?
+          <select x-model="bmAtivo" :disabled="semTributacao()" x-campo-emissao><option value="nao">Não</option><option value="sim">Sim</option></select>
+          <span class="ajuda">só para benefício parametrizado pelo município, aplicável ao prestador e ao serviço (E0541)</span>
+        </label>
+        <template x-if="bmAtivo==='sim'"><label>Identificador do benefício (nBM) <input x-model="bm.numero" inputmode="numeric" placeholder="ID parametrizado pelo município" x-campo-emissao></label></template>
+        <template x-if="bmAtivo==='sim'"><label>Redução da base <select x-model="bm.modo" x-campo-emissao><option value="">conforme o benefício</option><option value="valor">em valor (R$)</option><option value="percentual">em percentual (%)</option></select></label></template>
+        <template x-if="bmAtivo==='sim' && bm.modo==='valor'"><label>Valor da redução (R$) <input x-moeda="bm.valor" placeholder="0,00" x-campo-emissao></label></template>
+        <template x-if="bmAtivo==='sim' && bm.modo==='percentual'"><label>Percentual da redução (%) <input x-moeda="bm.percentual" placeholder="0,00" x-campo-emissao></label></template>
+        <label>Alíquota (%) <input x-moeda="p.tributacao_municipal.aliquota" placeholder="vazio = o município define" :disabled="semTributacao()" x-campo-emissao><span class="ajuda">máximo 5% (E0595)</span></label>
+        <label>BC do ISSQN (R$) <input :value="fmtMoeda(bcIssqn())" readonly><span class="ajuda">estimativa: serviço − desconto incondicionado − deduções − benefício; o SEFIN calcula o definitivo</span></label>
+        <label>Valor do ISSQN (R$) <input :value="p.tributacao_municipal.aliquota ? fmtMoeda(valorIssqn()) : '—'" readonly><span class="ajuda">estimativa: BC × alíquota informada</span></label>
+      </div>
+    </details>
+
+    <!-- 4.2 Tributação federal -->
+    <details class="secao grupo" data-grupo-emissao="federal" :open="grupoAberto('federal')" @toggle="lembrarGrupo('federal', $event.target.open)">
+      <summary><span class="passo">4.2</span><span class="titulo">Tributação federal</span><span class="resumo-grupo" x-text="resumoFederal()"></span></summary>
+      <div class="grid">
+        <label class="medio">Situação tributária do PIS/COFINS
+          <select x-model="p.tributacao_federal.pis_cofins.cst" x-campo-emissao><template x-for="o in tabelas.pis_cofins_cst" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template></select>
+        </label>
+        <label class="medio">Tipo de retenção do PIS/COFINS/CSLL
+          <select x-model="p.tributacao_federal.pis_cofins.tipo_retencao" x-campo-emissao><template x-for="o in tabelas.tp_ret_pis_cofins" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template></select>
+        </label>
+        <label>IRRF (R$) <input x-moeda="p.tributacao_federal.retencao_irrf" placeholder="0,00" x-campo-emissao><span class="ajuda">imposto de renda retido na fonte</span></label>
+        <label>Contribuições sociais retidas (R$) <input x-moeda="p.tributacao_federal.retencao_csll" placeholder="0,00" x-campo-emissao><span class="ajuda">PIS + COFINS + CSLL retidos, somados (vRetCSLL — NT 007)</span></label>
+        <label>Contribuição previdenciária retida (R$) <input x-moeda="p.tributacao_federal.retencao_inss" placeholder="0,00" x-campo-emissao><span class="ajuda">INSS retido (vRetCP)</span></label>
+      </div>
+      <details class="bloco interno">
+        <summary>Valores próprios de PIS/COFINS (débito da operação, não retenção)</summary>
+        <div class="grid">
+          <p class="ajuda largo">A NT 007 alerta: vPis e vCofins são os tributos devidos pelo prestador na operação; valores retidos vão em "Contribuições sociais retidas". Informar aqui reduz a base do IBS/CBS.</p>
+          <label>Base de cálculo (R$) <input x-moeda="p.tributacao_federal.pis_cofins.base_calculo" placeholder="0,00" x-campo-emissao></label>
+          <label>Alíquota PIS (%) <input x-moeda="p.tributacao_federal.pis_cofins.aliquota_pis" placeholder="0,00" x-campo-emissao></label>
+          <label>Alíquota COFINS (%) <input x-moeda="p.tributacao_federal.pis_cofins.aliquota_cofins" placeholder="0,00" x-campo-emissao></label>
+          <label>Valor PIS (R$) <input x-moeda="p.tributacao_federal.pis_cofins.valor_pis" placeholder="0,00" x-campo-emissao></label>
+          <label>Valor COFINS (R$) <input x-moeda="p.tributacao_federal.pis_cofins.valor_cofins" placeholder="0,00" x-campo-emissao></label>
+        </div>
+      </details>
+    </details>
+
+    <!-- 4.3 IBS/CBS -->
+    <template x-if="ibscbs">
+      <details class="secao grupo" data-grupo-emissao="ibscbs" :open="grupoAberto('ibscbs')" @toggle="lembrarGrupo('ibscbs', $event.target.open)">
+        <summary><span class="passo">4.3</span><span class="titulo">IBS / CBS</span><span class="resumo-grupo" x-text="resumoIbscbs()"></span></summary>
+        <p class="descricao">Selecione os códigos de situação e classificação tributária do IBS/CBS. CST e classe são sugeridos pela tributação do ISSQN (tabela nacional); a classe é filtrada pelo CST escolhido.</p>
+        <div class="grid">
+          <label class="medio"><span class="req">Código de situação tributária (CST)</span>
+            <select x-model="ibscbs.cst" required @change="ibscbs.cclass_trib = ''" x-campo-emissao>
+              <option value="">— escolha —</option>
+              <template x-for="c in tabelas.cst" :key="c.codigo"><option :value="c.codigo" x-text="c.codigo+' — '+c.descricao"></option></template>
+            </select></label>
+          <label class="largo"><span class="req">Código de classificação tributária (cClassTrib)</span>
+            <select x-model="ibscbs.cclass_trib" required :disabled="!ibscbs.cst" x-campo-emissao>
+              <option value="" x-text="ibscbs.cst ? '— escolha —' : '— escolha o CST primeiro —'"></option>
+              <template x-for="c in classesDoCst()" :key="c.cclass_trib"><option :value="c.cclass_trib" x-text="c.cclass_trib+' — '+c.descricao.slice(0,120)"></option></template>
+            </select><span class="ajuda">tabela nacional de cClassTrib · os 3 primeiros dígitos correspondem ao CST</span></label>
+          <label>Uso ou consumo pessoal (art. 57) <select x-model="ibscbs.ind_final" x-campo-emissao><option value="">não informar</option><option value="0">não</option><option value="1">sim</option></select></label>
+        </div>
+        <div class="subsecao">
+          <div class="linha"><h3>Documentos referenciados (reembolso, repasse e ressarcimento)</h3><span class="espaco"></span><button type="button" class="secundario btn-sm" @click="reemb.push(novoReembolso())">{{ icone('plus') }} adicionar documento</button></div>
+          <p class="ajuda">Valores recebidos por conta e ordem de terceiro que não integram a base do IBS/CBS. Tipos aceitos: NFS-e, NF-e, CT-e, outros documentos fiscais e outros documentos. A soma não pode superar o valor do serviço (E0953).</p>
+          {{ vazio('Nenhum documento referenciado.', x_show='!reemb.length', compacto=True) }}
+          <template x-for="(d, i) in reemb" :key="i">
+            <div class="grid aninhado">
+              <div class="largo linha"><b x-text="'Documento '+(i+1)"></b><span class="espaco"></span><button type="button" class="link" @click="reemb.splice(i,1)">{{ icone('trash') }} remover</button></div>
+              <label>Tipo de documento
+                <select x-model="d.tipo_documento" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'tipo_documento')"><option value="dfe">documento do repositório nacional (NFS-e, NF-e, CT-e)</option><option value="fiscal">outro documento fiscal</option><option value="nao_fiscal">outro documento</option></select>
+              </label>
+              <template x-if="d.tipo_documento==='dfe'"><label>Documento <select x-model="d.tipo_chave" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'tipo_chave')"><template x-for="o in tabelas.tipo_chave_dfe" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao"></option></template></select></label></template>
+              <template x-if="d.tipo_documento==='dfe' && d.tipo_chave==='9'"><label>Descrição do documento <input x-model="d.descricao_chave" maxlength="255" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'descricao_chave')"></label></template>
+              <template x-if="d.tipo_documento==='dfe'"><label class="medio">Chave de acesso <input x-model="d.chave" class="mono" inputmode="numeric" placeholder="NFS-e 50 · NF-e/CT-e 44 dígitos" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'chave')"></label></template>
+              <template x-if="d.tipo_documento==='fiscal'"><label>Município emissor (IBGE) <input x-model="d.municipio" maxlength="7" inputmode="numeric" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'municipio')"></label></template>
+              <template x-if="d.tipo_documento!=='dfe'"><label>Número <input x-model="d.numero" maxlength="255" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'numero')"></label></template>
+              <template x-if="d.tipo_documento!=='dfe'"><label class="medio">Descrição <input x-model="d.descricao" maxlength="255" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'descricao')"></label></template>
+              <label>Fornecedor — CNPJ/CPF <input x-model="d.fornecedor_documento" inputmode="numeric" placeholder="opcional" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'fornecedor_documento')"></label>
+              <label class="medio">Fornecedor — nome <input x-model="d.fornecedor_nome" maxlength="150" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'fornecedor_nome')"></label>
+              <label>Data de emissão <input type="date" x-model="d.data_emissao" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'data_emissao')"></label>
+              <label>Data de competência <input type="date" x-model="d.data_competencia" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'data_competencia')"><span class="ajuda" x-show="d.tipo_documento==='fiscal'">outros documentos fiscais só com competência até 30/12/2025 (E0942)</span></label>
+              <label class="medio">Tipo de reembolso/repasse/ressarcimento
+                <select x-model="d.tipo" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'tipo')"><template x-for="o in tabelas.tp_ree_rep_res" :key="o.codigo"><option :value="o.codigo" x-text="o.codigo+' — '+o.descricao.slice(0,110)"></option></template></select></label>
+              <template x-if="d.tipo==='99'"><label class="medio">Descrição do tipo (99) <input x-model="d.descricao_tipo" maxlength="150" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'descricao_tipo')"></label></template>
+              <label>Valor (R$) <input x-moeda="d.valor" placeholder="0,00" x-campo-emissao="campoDocumentoEmissao('ibscbs.reembolsos',i,'valor')"></label>
+            </div>
+          </template>
+        </div>
+      </details>
+    </template>
+
+    <!-- 5. Totais e referência -->
+    <details class="secao grupo" data-grupo-emissao="totais" :open="grupoAberto('totais')" @toggle="lembrarGrupo('totais', $event.target.open)">
+      <summary><span class="passo">5</span><span class="titulo">Total aproximado dos tributos (Lei 12.741/2012)</span><span class="resumo-grupo" x-text="resumoTotais()"></span></summary>
+      <div class="grid">
+        <label>Forma de informar
+          <select x-model="p.total_tributos.modo" x-campo-emissao><option value="percentual_sn">percentual do Simples Nacional</option><option value="valores">valores (federal, estadual, municipal)</option><option value="nao_informar">não informar</option></select>
+        
+          <span class="ajuda"><span class="dica" x-show="empresa && (empresa.regime==='simples')">optante ME/EPP não pode "não informar" (E0712)</span><span class="dica" x-show="empresa && (empresa.regime==='presumido'||empresa.regime==='real')">não optante deve informar valores (E0713)</span></span></label>
+        <template x-if="p.total_tributos.modo==='percentual_sn'"><label>% do Simples Nacional <input required x-moeda="p.total_tributos.percentual_sn" placeholder="0,00" x-campo-emissao></label></template>
+        <template x-if="p.total_tributos.modo==='valores'"><label>Federal (R$) <input required x-moeda="p.total_tributos.federal" placeholder="0,00" x-campo-emissao></label></template>
+        <template x-if="p.total_tributos.modo==='valores'"><label>Estadual (R$) <input required x-moeda="p.total_tributos.estadual" placeholder="0,00" x-campo-emissao></label></template>
+        <template x-if="p.total_tributos.modo==='valores'"><label>Municipal (R$) <input required x-moeda="p.total_tributos.municipal" placeholder="0,00" x-campo-emissao></label></template>
+        <label>Referência externa <input x-model="p.referencia_externa" placeholder="nº do pedido, contrato…" x-campo-emissao><span class="ajuda">seu identificador interno, gravado na solicitação</span></label>
+      </div>
+    </details>
+
+    <div class="acoes">
+      <button type="button" class="secundario" @click="verificarPreenchimento()" :disabled="conferindoPreenchimento || ocupadoFormulario">{{ icone('circle-check') }} <span x-text="conferindoPreenchimento ? 'Conferindo…' : 'Verificar preenchimento'"></span></button>
+      <button type="button" class="secundario" @click="previa()" :disabled="ocupado || !empresaId">{{ icone('eye') }} Prévia da DPS</button>
+      <button type="submit" class="btn-grande" :disabled="ocupado || !empresa || !empresa.pode_emitir">{{ icone('send') }} <span x-text="ocupado ? 'Processando…' : (empresa && empresa.emissao_simulada ? 'Gerar DPS (simulado)' : 'Emitir NFS-e')"></span></button>
+      <button type="button" class="link" @click="novoRascunho()">limpar formulário</button>
+      <span class="espaco"></span>
+      <span class="pill err" x-show="empresa && empresa.ambiente_emissao==='producao' && !empresa.emissao_simulada">emite nota real</span>
+    </div>
+    </fieldset>
+  </form>
+
+  <aside class="coluna-lateral">
+    <div class="resumo">
+      <b>Resumo</b>
+      <dl>
+        <dt>Prestador</dt><dd x-text="empresa ? empresa.razao_social : '—'"></dd>
+        <dt>Ambiente</dt><dd x-text="empresa ? (empresa.emissao_simulada ? 'simulado' : empresa.ambiente_emissao.replace('_',' ')) : '—'"></dd>
+        <dt>DPS</dt><dd x-text="empresa ? empresa.serie_dps+' / '+(seq.ultimo_numero+1) : '—'"></dd>
+        <dt>Tomador</dt><dd x-text="p.tomador.nome || '—'"></dd>
+        <dt>Serviço</dt><dd x-text="p.servico.codigo_tributacao_nacional ? fmtSubitem(p.servico.codigo_tributacao_nacional) : '—'"></dd>
+        <dt>NBS</dt><dd x-text="p.servico.nbs ? fmtNbs(p.servico.nbs) : '—'"></dd>
+        <dt>ISS retido</dt><dd x-text="p.tributacao_municipal.tipo_retencao_issqn==='1' ? 'não' : 'sim'"></dd>
+        <dt>BC ISSQN (est.)</dt><dd x-text="fmtMoeda(bcIssqn())"></dd>
+        <dt>IBS/CBS</dt><dd x-text="ibscbs ? ((ibscbs.cst||'—')+' / '+(ibscbs.cclass_trib||'—')+' · '+(ibscbs.cind_op||'—')) : 'não informado'"></dd>
+      </dl>
+      <div class="total" x-text="fmtMoeda(p.valores.valor_servico)"></div>
+      <div class="sub">valor do serviço</div>
+    </div>
+
+    <template x-if="xmlPrevia">
+      <div class="resumo">
+        <div class="linha"><b>Prévia da DPS</b><span class="espaco"></span><button type="button" class="btn-icone" aria-label="Fechar prévia" @click="xmlPrevia=''">{{ icone('x') }}</button></div>
+        <div class="linha">
+          <span class="pill ok">XSD 1.01 válido</span>
+          <span class="pill" :class="previaPronta ? 'ok' : 'err'" x-text="previaPronta ? 'pronta para emitir' : 'com pendências'"></span>
+        </div>
+        <div class="aviso err" x-show="!previaPronta">{{ icone('circle-alert') }}<span x-text="previaPendencias"></span></div>
+        <div class="aviso warn" x-show="previaAvisos.length">{{ icone('triangle-alert') }}<div><b>Avisos</b><ul><template x-for="a in previaAvisos"><li x-text="a"></li></template></ul></div></div>
+        <code class="id-dps" x-text="previaId"></code>
+        <pre class="codigo" x-text="xmlPrevia"></pre>
+      </div>
+    </template>
+  </aside>
+  </div>
+
+  <!-- Solicitações -->
+  <section class="secao-pagina">
+    {% call cabecalho_secao('Solicitações de emissão') %}
+      <span class="sub" x-text="totalLista !== null ? totalLista.toLocaleString('pt-BR') + ' solicitação(ões)' : ''"></span>
+      <select class="auto" x-model="filtroStatus" @change="irLista(0)" aria-label="Filtrar por status"><option value="">todos os status</option><template x-for="s in ['na_fila','processando','autorizada','rejeitada','reconciliando','erro','simulada']"><option :value="s" x-text="s.replace('_',' ')"></option></template></select>
+      <button type="button" class="secundario btn-sm" @click="carregar()">{{ icone('refresh-cw') }} Atualizar</button>
+    {% endcall %}
+    <div class="listagem" x-ref="listagem" tabindex="-1" :aria-busy="carregandoLista">
+    {{ paginacao('totalLista', 'limiteLista', 'offsetLista', 'irLista', nome='solicitações', posicao='superior') }}
+    {% call tabela(['#', 'Empresa', 'DPS', 'Status', 'Tomador', ['Valor', 'num'], 'NFS-e', 'Criada', ''], densa=True, vazio_x='totalLista !== null && !lista.length && !carregandoLista', vazio_msg='Nenhuma solicitação com esses filtros.') %}
+      <template x-for="s in lista" :key="s.id">
+        <tr :class="{selecionada: detalhe && detalhe.id === s.id}">
+          <td class="mono" x-text="s.id"></td>
+          <td x-text="nomeEmpresa(s.empresa_id)"></td>
+          <td class="mono" x-text="s.emissao ? (s.emissao.serie_dps+'/'+s.emissao.numero_dps+' · '+s.emissao.ambiente.replace('_',' ')) : '—'"></td>
+          <td>{{ pill('s.status', 'MAPAS.emissao', ativa_x='s.ativa') }}<div class="ajuda alerta" x-show="s.erro" x-text="(s.erro||'').slice(0,120)"></div></td>
+          <td x-text="s.payload.tomador ? s.payload.tomador.nome : '—'"></td>
+          <td class="num" x-text="fmtMoeda(s.payload.valores.valor_servico)"></td>
+          <td class="mono"><template x-if="s.resultado && s.resultado.chave_acesso"><span x-text="'nº '+s.resultado.numero_nfse"></span></template></td>
+          <td x-text="fmtDataHora(s.criado_em)"></td>
+          <td class="acoes-linha">
+            <button type="button" class="btn-icone" aria-label="Detalhes" title="Detalhes" @click="abrir(s.id)">{{ icone('eye') }}</button>
+            <button type="button" class="btn-icone" x-show="s.payload" aria-label="Duplicar" title="Duplicar em um pedido novo" @click="duplicar(s)">{{ icone('copy') }}</button>
+            <a class="btn-icone btn" :href="s.resultado && s.resultado.nfse_id ? '/api/nfse/'+s.resultado.nfse_id+'/danfse' : null" target="_blank" rel="noopener"
+               x-show="s.resultado && s.resultado.nfse_id" aria-label="DANFSe em PDF" title="DANFSe em PDF">{{ icone('printer') }}</a>
+            <a class="btn-icone btn" :href="'/api/emissao/'+s.id+'/xml-dps'" x-show="s.emissao && s.emissao.xml_dps" aria-label="Baixar XML da DPS" title="XML da DPS">{{ icone('file-code') }}</a>
+            <a class="btn-icone btn" :href="'/api/emissao/'+s.id+'/xml-nfse'" x-show="s.emissao && s.emissao.xml_nfse" aria-label="Baixar XML da NFS-e" title="XML da NFS-e">{{ icone('download') }}</a>
+            <button type="button" class="btn-icone" x-show="s.status==='erro'" aria-label="Reprocessar" title="Reprocessar" @click="reprocessar(s.id)">{{ icone('rotate-ccw') }}</button>
+          </td>
+        </tr>
+      </template>
+    {% endcall %}
+    {{ paginacao('totalLista', 'limiteLista', 'offsetLista', 'irLista', nome='solicitações') }}
+    </div>
+
+    <template x-if="detalhe">
+    {% call painel_detalhe("'Solicitação #'+detalhe.id", status_x='detalhe.status', mapa_js='MAPAS.emissao') %}
+      <div class="acoes-bloco">
+        <a class="btn" x-show="detalhe.resultado && detalhe.resultado.nfse_id" target="_blank" rel="noopener"
+           :href="detalhe.resultado ? '/api/nfse/'+detalhe.resultado.nfse_id+'/danfse' : '#'">
+          {{ icone('printer') }} DANFSe em PDF
+        </a>
+        <a class="btn secundario" x-show="detalhe.resultado && detalhe.resultado.chave_acesso"
+           :href="detalhe.resultado ? '/notas?chave='+detalhe.resultado.chave_acesso : '#'">
+          {{ icone('file-text') }} Abrir a nota
+        </a>
+        <button type="button" class="secundario" x-show="detalhe.payload" @click="duplicar(detalhe)">{{ icone('copy') }} Duplicar em um pedido novo</button>
+        <span class="sub" x-show="detalhe.payload">duplicar aproveita os dados neste formulário; a competência volta para a data da emissão</span>
+      </div>
+      <template x-if="detalhe.emissao">
+        <dl class="pares">
+          {{ par('DPS', "detalhe.emissao.serie_dps+' / '+detalhe.emissao.numero_dps+' · '+detalhe.emissao.ambiente.replace('_',' ')") }}
+          {{ par('Id da DPS', 'detalhe.emissao.id_dps', classe='chave') }}
+          <template x-if="detalhe.emissao.chave_acesso"><dt>Chave da NFS-e</dt></template>
+          <template x-if="detalhe.emissao.chave_acesso"><dd class="chave" x-text="detalhe.emissao.chave_acesso"></dd></template>
+        </dl>
+      </template>
+      <div class="aviso err" x-show="detalhe.erro">{{ icone('circle-alert') }}<span x-text="detalhe.erro"></span></div>
+      <template x-if="detalhe.resultado && detalhe.resultado.erros">
+        <div class="aviso err">{{ icone('circle-alert') }}<div><b>Rejeição do SEFIN</b><ul><template x-for="e in detalhe.resultado.erros"><li><b x-text="e.codigo"></b> <span x-text="e.descricao"></span> <span class="sub" x-text="e.complemento"></span></li></template></ul></div></div>
+      </template>
+      <h3>Linha do tempo</h3>
+      <div class="listagem" tabindex="-1" x-data="{logPagina:listagemLocal(detalhe.log)}" x-effect="logPagina.definir(detalhe.log)">
+      {{ paginacao('logPagina.total','logPagina.limite','logPagina.offset','logPagina.ir','logPagina.carregandoLista','etapas','superior','logPagina.erroLista','logPagina') }}
+      {% call tabela(['Momento', 'Fase', 'Detalhe']) %}
+        <template x-for="l in logPagina.lista"><tr><td class="mono" x-text="fmtDataHora(l.momento)"></td><td>{{ pill('l.fase', 'MAPAS.emissao') }}</td><td class="sub" x-text="l.detalhe"></td></tr></template>
+      {% endcall %}
+      {{ paginacao('logPagina.total','logPagina.limite','logPagina.offset','logPagina.ir','logPagina.carregandoLista','etapas') }}
+      </div>
+    {% endcall %}
+    </template>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ estatico('js/validacao-emissao.js') }}"></script>
+<script src="{{ estatico('js/rascunhos-emissao.js') }}"></script>
+<script src="{{ estatico('js/emissao.js') }}"></script>
+{% endblock %}

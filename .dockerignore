@@ -1,0 +1,26 @@
+# Contexto de build é a raiz do repositório (docker/compose*.yml usam context: ..).
+# Só o que o Dockerfile copia precisa entrar: pyproject.toml, README.md, alembic.ini,
+# plataforma/, worker/, scripts/, alembic/.
+.git
+.venv
+**/__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+*.egg-info
+build/
+dist/
+data/
+storage/
+storage_homolog/
+vault/
+secrets/
+.env
+migracao-*/
+docs/
+tests/
+.devcontainer/
+docker/dev/master_key
+**/.claude
+# Dados e credenciais demonstrativos ficam apenas no ambiente de aceite.
+scripts/preparar_ui_teste.py

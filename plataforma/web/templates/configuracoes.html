@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina %}
+{% block conteudo %}
+<div x-data="configuracoes()" x-init="carregar()">
+  {{ cabecalho_pagina('Parâmetros da sincronização automática e campos padrão das exportações.') }}
+
+  <div class="bloco">
+    <h2>{{ icone('clock') }} Sincronização automática da carteira</h2>
+    <p class="sub">O worker relê esta configuração a cada minuto; a troca vale sem reiniciar. Última execução automática: <span x-text="fmtDataHora(ag.ultima_execucao_auto) || 'nunca'"></span>.</p>
+    <form class="grid" @submit.prevent="salvarAgendamento()">
+      <label>Modo <select x-model="ag.modo"><option value="desativado">desativado (só manual)</option><option value="intervalo">a cada N minutos</option><option value="horarios">horários fixos</option></select></label>
+      <label x-show="ag.modo==='intervalo'">Intervalo (minutos, mínimo 5) <input type="number" min="5" x-model.number="ag.intervalo_minutos" inputmode="numeric"></label>
+      <label x-show="ag.modo==='horarios'" class="largo">Horários (HH:MM, separados por vírgula) <input x-model="horariosTxt" placeholder="08:00, 12:30, 18:00"></label>
+      <div class="acoes-bloco largo">
+        {% if usuario.papel == "admin" %}<button type="submit">Salvar</button>{% else %}<span class="sub">{{ icone('info') }} somente administradores alteram</span>{% endif %}
+      </div>
+    </form>
+  </div>
+
+  <div class="bloco">
+    <h2>{{ icone('file-spreadsheet') }} Campos padrão da planilha e do relatório</h2>
+    <p class="sub">Selecione os campos que saem por padrão nas exportações. Nenhum marcado significa todos os <span x-text="catalogo.length"></span> campos do leiaute nacional.</p>
+    <div class="linha espacada"><button type="button" class="link" @click="marcarTodos(true)">marcar todos</button><button type="button" class="link" @click="marcarTodos(false)">desmarcar todos</button></div>
+    <template x-for="g in grupos" :key="g">
+      <div class="grupo-campos"><h3 x-text="g"></h3>
+        <div class="grid marcadores"><template x-for="c in catalogo.filter(c => c.grupo === g)" :key="c.campo">
+          <label class="marcar"><input type="checkbox" :value="c.campo" x-model="sel"><span><span x-text="c.rotulo"></span> <span class="tag" x-text="c.tag !== '—' ? c.tag : ''"></span></span></label>
+        </template></div></div>
+    </template>
+    <div class="acoes-bloco"><button type="button" @click="salvarCampos()">Salvar campos</button><span class="sub" x-text="sel.length ? sel.length+' selecionado(s)' : 'todos os campos'"></span></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function configuracoes() {
+  return {
+    ag: {modo: 'intervalo', intervalo_minutos: 60, horarios: [], ultima_execucao_auto: null}, horariosTxt: '',
+    catalogo: [], grupos: [], sel: [],
+    async carregar() {
+      this.ag = await api('/api/configuracoes/agendamento');
+      this.horariosTxt = (this.ag.horarios || []).join(', ');
+      const c = await api('/api/configuracoes/campos');
+      this.catalogo = c.catalogo; this.grupos = [...new Set(c.catalogo.map(x => x.grupo))];
+      this.sel = c.todos ? [] : c.campos;
+    },
+    async salvarAgendamento() {
+      const body = {modo: this.ag.modo, intervalo_minutos: this.ag.intervalo_minutos, horarios: this.horariosTxt.split(',').map(s => s.trim()).filter(Boolean)};
+      try { this.ag = {...this.ag, ...(await api('/api/configuracoes/agendamento', {method: 'PUT', body}))}; toast('Agendamento salvo'); }
+      catch (e) { toast(e.message, 'err'); }
+    },
+    marcarTodos(v) { this.sel = v ? this.catalogo.map(c => c.campo) : []; },
+    async salvarCampos() {
+      try { await api('/api/configuracoes/campos', {method: 'PUT', body: {campos: this.sel.length ? this.sel : null}}); toast('Campos salvos'); }
+      catch (e) { toast(e.message, 'err'); }
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, barra_filtros, tabela, paginacao %}
+{% block conteudo %}
+<div x-data="auditoria()" x-init="carregar()">
+  {% include '_logs_nav.html' %}
+  {{ cabecalho_pagina('Consulte as ações registradas, com usuário, IP e alterações. Os registros mais recentes aparecem primeiro; escolha quantos exibir por página.') }}
+
+  {% call barra_filtros('carregar()', compacta=True) %}
+    <label>Ação <input x-model="acao" placeholder="ex.: login, empresa., certificado., emissao."></label>
+    <div class="filtros-acoes"><button type="submit">{{ icone('search') }} Filtrar</button><span class="sub" x-text="total !== null ? total.toLocaleString('pt-BR') + ' registro(s)' : ''"></span></div>
+  {% endcall %}
+
+  <div class="listagem" x-ref="listagem" tabindex="-1" :aria-busy="carregandoLista">
+  {{ paginacao(posicao='superior') }}
+  {% call tabela(['Quando', 'Usuário', 'Ação', 'Entidade', 'Empresa', 'Detalhe', 'IP'], densa=True, vazio_x='total !== null && !lista.length && !carregandoLista', vazio_msg='Nenhum registro para esse filtro.') %}
+    <template x-for="a in lista" :key="a.id">
+      <tr>
+        <td class="mono" x-text="fmtDataHora(a.quando)"></td>
+        <td x-text="a.usuario || (a.api_key_id ? 'API key #'+a.api_key_id : '—')"></td>
+        <td><code x-text="a.acao"></code></td>
+        <td x-text="a.entidade ? a.entidade+' #'+a.entidade_id : ''"></td>
+        <td x-text="a.empresa_id || ''"></td>
+        <td class="mono quebra"><small x-text="resumo(a)"></small></td>
+        <td class="mono" x-text="a.ip || ''"></td>
+      </tr>
+    </template>
+  {% endcall %}
+  {{ paginacao() }}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function auditoria(){
+  return {
+    ...estadoListagem(), acao: '',
+    carregar(){ return consultarListagem(this,'/api/auditoria','itens',this.acao ? {acao:this.acao} : {},0); },
+    ir(offset,limite){ return mudarPaginaListagem(this,offset,limite,this.$refs.listagem); },
+  };
+}
+function resumo(a){
+  if(a.antes && a.depois){ const d=[]; for(const k in a.depois){ if(JSON.stringify(a.antes[k])!==JSON.stringify(a.depois[k])) d.push(k+': '+JSON.stringify(a.antes[k])+' → '+JSON.stringify(a.depois[k])); } return d.join('; '); }
+  if(a.depois) return JSON.stringify(a.depois);
+  if(a.filtros) return 'filtros '+JSON.stringify(a.filtros)+(a.quantidade!=null?' · '+a.quantidade+' registro(s)':'');
+  return '';
+}
+</script>
+{% endblock %}

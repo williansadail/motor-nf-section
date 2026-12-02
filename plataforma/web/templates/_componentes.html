@@ -1,0 +1,130 @@
+{# Componentes reutilizáveis do painel. Parâmetros terminados em `_x` são
+   expressões Alpine (vão para x-text / :class / @click); os demais são texto. #}
+
+{% macro icone(nome, classe='') -%}
+<svg class="ico{% if classe %} {{ classe }}{% endif %}" aria-hidden="true" focusable="false"><use href="/static/vendor/lucide.svg#icon-{{ nome }}"></use></svg>
+{%- endmacro %}
+
+{# Cabeçalho da área de conteúdo: descrição curta + ações (via call). O <h1> é da topbar. #}
+{% macro cabecalho_pagina(descricao=None, titulo=None) -%}
+<header class="cabecalho-pagina">
+  <div>
+    {% if titulo %}<h2>{{ titulo }}</h2>{% endif %}
+    {% if descricao %}<p class="sub">{{ descricao }}</p>{% endif %}
+  </div>
+  {% if caller %}<div class="cabecalho-acoes">{{ caller() }}</div>{% endif %}
+</header>
+{%- endmacro %}
+
+{# Cabeçalho de seção dentro da página (h2 + ações). #}
+{% macro cabecalho_secao(titulo, titulo_x=None) -%}
+<div class="cabecalho-secao">
+  <h2{% if titulo_x %} x-text="{{ titulo_x }}"{% endif %}>{{ titulo }}</h2>
+  {% if caller %}<div class="cabecalho-acoes">{{ caller() }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{# Formulário de filtros em grade; o caller traz os <label> e a .filtros-acoes. #}
+{% macro barra_filtros(submit_x, compacta=False) -%}
+<form class="filtros bloco grid{% if compacta %} compacta{% endif %}" @submit.prevent="{{ submit_x }}">
+  {{ caller() }}
+</form>
+{%- endmacro %}
+
+{# Tabela com wrapper. `cabecalhos`: lista de strings ou pares ["Rótulo", "classe"].
+   `vazio_x`: expressão Alpine que, verdadeira, mostra a linha de estado vazio. #}
+{% macro tabela(cabecalhos, vazio_x=None, vazio_msg='Nada por aqui.', densa=False) -%}
+<div class="tabela-wrap" tabindex="0" role="region" aria-label="Tabela de resultados">
+  <table class="tabela{% if densa %} densa{% endif %}">
+    <thead><tr>
+      {% for h in cabecalhos %}{% if h is string %}<th>{{ h }}</th>{% else %}<th class="{{ h[1] }}">{{ h[0] }}</th>{% endif %}{% endfor %}
+    </tr></thead>
+    <tbody>
+      {{ caller() }}
+      {% if vazio_x %}<tr x-show="{{ vazio_x }}"><td colspan="{{ cabecalhos|length }}" class="vazio">{{ icone('inbox') }} <span>{{ vazio_msg }}</span></td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{%- endmacro %}
+
+{# Paginação por deslocamento: `total_x`, `limite_x`, `offset_x` são expressões Alpine e
+   `ir_x` o nome da função que recebe o novo offset. Some quando cabe tudo numa página. #}
+{% macro paginacao(total_x='total', limite_x='limite', offset_x='offset', ir_x='ir', ocupado_x='carregandoLista', nome='registros', posicao='inferior', erro_x='erroLista', estado_x='$data') -%}
+{% if posicao == 'superior' %}
+<p class="sub" x-show="{{ ocupado_x }}" x-cloak role="status">Carregando {{ nome }}…</p>
+<div class="aviso err" x-show="{{ erro_x }}" x-cloak role="alert"><span x-text="{{ erro_x }}"></span><button type="button" class="secundario btn-sm" @click="repetirListagem({{ estado_x }})" :disabled="{{ ocupado_x }}">Tentar novamente</button></div>
+{% endif %}
+<nav class="paginacao" x-data="{paginaDestino:''}" x-show="{{ total_x }} !== null" aria-label="Paginação de {{ nome }} · {{ posicao }}" :aria-busy="{{ ocupado_x }}">
+  <span class="paginacao-resumo" x-text="({{ total_x }} ? ({{ offset_x }}+1)+'–'+Math.min({{ offset_x }}+{{ limite_x }}, {{ total_x }}) : '0')+' de '+({{ total_x }} || 0).toLocaleString('pt-BR')+' {{ nome }}'"></span>
+  <label class="paginacao-tamanho">Por página <select :value="{{ limite_x }}" @change="const tamanho=Number($event.target.value); $event.target.value=String({{ limite_x }}); {{ ir_x }}(0,tamanho,$el.closest('.listagem'))" :disabled="{{ ocupado_x }}"><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+  <div class="paginacao-botoes" x-show="{{ total_x }} > {{ limite_x }}">
+    <button type="button" class="btn-icone secundario" aria-label="Primeira página" @click="{{ ir_x }}(0,undefined,$el.closest('.listagem'))" :disabled="{{ ocupado_x }} || {{ offset_x }} === 0"><span aria-hidden="true">«</span></button>
+    <button type="button" class="btn-icone secundario" aria-label="Página anterior" @click="{{ ir_x }}({{ offset_x }} - {{ limite_x }},undefined,$el.closest('.listagem'))" :disabled="{{ ocupado_x }} || {{ offset_x }} === 0">{{ icone('chevron-left') }}</button>
+    <div class="paginacao-numeros"><template x-for="(pagina,indice) in paginasListagem({{ total_x }},{{ limite_x }},{{ offset_x }})" :key="indice"><span><template x-if="pagina === '…'"><span class="paginacao-reticencias">…</span></template><template x-if="pagina !== '…'"><button type="button" class="secundario" :aria-label="'Página '+pagina" :aria-current="pagina === Math.floor({{ offset_x }}/{{ limite_x }})+1 ? 'page' : null" :disabled="{{ ocupado_x }} || pagina === Math.floor({{ offset_x }}/{{ limite_x }})+1" @click="{{ ir_x }}((pagina-1)*{{ limite_x }},undefined,$el.closest('.listagem'))" x-text="pagina"></button></template></span></template></div>
+    <span class="paginacao-atual" x-text="(Math.floor({{ offset_x }}/{{ limite_x }})+1)+' / '+Math.max(1,Math.ceil({{ total_x }}/{{ limite_x }}))"></span>
+    <button type="button" class="btn-icone secundario" aria-label="Próxima página" @click="{{ ir_x }}({{ offset_x }} + {{ limite_x }},undefined,$el.closest('.listagem'))" :disabled="{{ ocupado_x }} || {{ offset_x }} + {{ limite_x }} >= {{ total_x }}">{{ icone('chevron-right') }}</button>
+    <button type="button" class="btn-icone secundario" aria-label="Última página" @click="{{ ir_x }}((Math.ceil({{ total_x }}/{{ limite_x }})-1)*{{ limite_x }},undefined,$el.closest('.listagem'))" :disabled="{{ ocupado_x }} || {{ offset_x }} + {{ limite_x }} >= {{ total_x }}"><span aria-hidden="true">»</span></button>
+  </div>
+  <form class="paginacao-salto" x-show="{{ total_x }} > {{ limite_x }}*7" @submit.prevent="{{ ir_x }}((Number(paginaDestino)-1)*{{ limite_x }},undefined,$el.closest('.listagem'))">
+    <label>Ir para a página <input type="number" min="1" :max="Math.ceil({{ total_x }}/{{ limite_x }})" x-model="paginaDestino" required inputmode="numeric" :disabled="{{ ocupado_x }}"></label><button type="submit" class="secundario btn-sm" :disabled="{{ ocupado_x }}">Ir</button>
+  </form>
+</nav>
+{%- endmacro %}
+
+{# Pill de status. Dinâmica quando `mapa_js` é dado (ex.: 'MAPAS.nota'); senão, estática. #}
+{% macro pill(valor_x, mapa_js=None, classe='', ativa_x=None) -%}
+{% if mapa_js %}<span class="pill {{ classe }}" :class="(({{ mapa_js }})[{{ valor_x }}] || ''){% if ativa_x %} + (({{ ativa_x }}) ? ' ativa' : ''){% endif %}" x-text="String({{ valor_x }}).replace('_',' ')"></span>{% else %}<span class="pill {{ classe }}">{{ valor_x }}</span>{% endif %}
+{%- endmacro %}
+
+{# Estado vazio. Com `colspan` vira linha de tabela. #}
+{% macro vazio(msg, x_show=None, colspan=None, compacto=False) -%}
+{% if colspan %}<tr{% if x_show %} x-show="{{ x_show }}"{% endif %}><td colspan="{{ colspan }}" class="vazio{% if compacto %} compacto{% endif %}">{{ icone('inbox') }} <span>{{ msg }}</span></td></tr>{% else %}<div class="vazio{% if compacto %} compacto{% endif %}"{% if x_show %} x-show="{{ x_show }}"{% endif %}>{{ icone('inbox') }} <span>{{ msg }}</span></div>{% endif %}
+{%- endmacro %}
+
+{# Painel de detalhe/edição: cabeçalho com título dinâmico, pill opcional e fechar. #}
+{% macro painel_detalhe(titulo_x, fechar_x='detalhe=null', status_x=None, mapa_js=None) -%}
+<section class="painel">
+  <header class="painel-cab">
+    <h2 x-text="{{ titulo_x }}"></h2>
+    {% if status_x %}{{ pill(status_x, mapa_js) }}{% endif %}
+    <span class="espaco"></span>
+    {% if fechar_x %}<button type="button" class="btn-icone" aria-label="Fechar" title="Fechar" @click="{{ fechar_x }}">{{ icone('x') }}</button>{% endif %}
+  </header>
+  <div class="painel-corpo">{{ caller() }}</div>
+</section>
+{%- endmacro %}
+
+{# Par rótulo/valor para usar dentro de <dl class="pares">. #}
+{% macro par(rotulo, valor_x, classe='', rotulo_x=None) -%}
+<dt{% if rotulo_x %} x-text="{{ rotulo_x }}"{% endif %}>{{ rotulo }}</dt><dd class="{{ classe }}" x-text="{{ valor_x }}"></dd>
+{%- endmacro %}
+
+{# Identificação de uma pessoa (tomador, intermediário, destinatário, cadastro): Brasil por
+   CPF/CNPJ, exterior por NIF ou pelo motivo de não ter NIF (o motivo 0 não é aceito na emissão —
+   E0226/E0286). `obj` e `onde` são expressões Alpine; `sem_nif=False` esconde a terceira opção
+   (no cadastro, quem só tem cNaoNIF não tem identidade). #}
+{% macro identificacao(obj, onde, placeholder='somente números', sem_nif=True, validacao=False) -%}
+        <label>Localização
+          <select x-model="{{ onde }}"{% if validacao %} x-campo-emissao{% endif %}><option value="br">Brasil (CPF/CNPJ)</option><option value="ext">exterior, com NIF</option>{% if sem_nif %}<option value="semnif">exterior, sem NIF</option>{% endif %}</select>
+        </label>
+        <label x-show="{{ onde }}==='br'">CNPJ ou CPF <input x-model="{{ obj }}.documento" inputmode="numeric" placeholder="{{ placeholder }}"{% if validacao %} x-campo-emissao{% endif %}></label>
+        <label x-show="{{ onde }}==='ext'">NIF <input x-model="{{ obj }}.nif" maxlength="40" placeholder="identificação fiscal no país, sem máscara"{% if validacao %} x-campo-emissao{% endif %}></label>
+        {% if sem_nif %}<label x-show="{{ onde }}==='semnif'">Motivo de não ter NIF
+          <select x-model="{{ obj }}.motivo_sem_nif"{% if validacao %} x-campo-emissao{% endif %}><option value="1">1 — dispensado do NIF</option><option value="2">2 — não exigência do NIF</option></select>
+        </label>{% endif %}
+{%- endmacro %}
+
+{# Endereço dual: nacional (CEP com autopreenchimento, município IBGE pesquisável) ou no exterior
+   (país, código postal, cidade, estado/província). `obj` é o objeto de endereço no Alpine. #}
+{% macro endereco_dual(obj, onde, validacao=False) -%}
+            <template x-if="{{ onde }}==='br'"><label>CEP <input x-model="{{ obj }}.cep"{% if validacao %} required{% endif %} x-cep="{{ obj }}" maxlength="9" inputmode="numeric" placeholder="só números"{% if validacao %} x-campo-emissao{% endif %}><span class="ajuda">preenche logradouro, bairro e município</span></label></template>
+            <label class="medio">Logradouro <input x-model="{{ obj }}.logradouro"{% if validacao %} required{% endif %}{% if validacao %} x-campo-emissao{% endif %}></label>
+            <label>Número <input x-model="{{ obj }}.numero"{% if validacao %} required{% endif %}{% if validacao %} x-campo-emissao{% endif %}></label>
+            <label>Complemento <input x-model="{{ obj }}.complemento"{% if validacao %} x-campo-emissao{% endif %}></label>
+            <label>Bairro <input x-model="{{ obj }}.bairro"{% if validacao %} required{% endif %}{% if validacao %} x-campo-emissao{% endif %}></label>
+            <template x-if="{{ onde }}==='br'"><label class="medio">Município (IBGE) <input x-municipio="{{ obj }}.codigo_municipio"{% if validacao %} required{% endif %} placeholder="nome da cidade ou código IBGE"{% if validacao %} x-campo-emissao{% endif %}><span class="ajuda">pesquise pelo nome; o código de 7 dígitos é o que vai na nota</span></label></template>
+            <template x-if="{{ onde }}!=='br'"><label>País (ISO 2) <input x-model="{{ obj }}.pais"{% if validacao %} required{% endif %} maxlength="2" placeholder="ex.: US"{% if validacao %} x-campo-emissao{% endif %}></label></template>
+            <template x-if="{{ onde }}!=='br'"><label>Código postal <input x-model="{{ obj }}.codigo_postal"{% if validacao %} required{% endif %}{% if validacao %} x-campo-emissao{% endif %}></label></template>
+            <template x-if="{{ onde }}!=='br'"><label>Cidade <input x-model="{{ obj }}.cidade"{% if validacao %} required{% endif %}{% if validacao %} x-campo-emissao{% endif %}></label></template>
+            <template x-if="{{ onde }}!=='br'"><label>Estado / província <input x-model="{{ obj }}.estado"{% if validacao %} required{% endif %}{% if validacao %} x-campo-emissao{% endif %}></label></template>
+{%- endmacro %}

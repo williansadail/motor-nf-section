@@ -1,0 +1,4 @@
+# Correção restrita ao formulário de emitentes da imagem em uso local.
+# Base verificada: sha256:d074c5dc0125e90e59f68882b59a42f544f15512b871804d0fed60964c340a1e
+FROM nfse-plataforma:ui-3.2-20261016
+COPY --chown=app:app plataforma/web/templates/empresas.html /app/plataforma/web/templates/empresas.html

@@ -1,0 +1,8 @@
+# Reverte o codigo da UI 2.3 para UI 2.2, preservando banco e arquivos (schema 0005).
+# Antes de reverter: drenar/interromper tentativas sync_selecao pendentes.
+# O worker anterior rejeita esse tipo sem consultar o ADN; nunca converter para sync_carteira.
+services:
+  api:
+    image: nfse-plataforma:rollback-ui-2.3-20261016
+  worker:
+    image: nfse-plataforma:rollback-ui-2.3-20261016

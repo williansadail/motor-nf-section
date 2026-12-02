@@ -1,0 +1,22 @@
+{
+  "name": "nfse-plataforma (dev)",
+  "dockerComposeFile": ["../docker/compose.dev.yml"],
+  "service": "api",
+  "runServices": ["postgres", "api", "worker"],
+  "workspaceFolder": "/app",
+  "shutdownAction": "none",
+  "initializeCommand": "bash scripts/dev.sh chave",
+  "remoteUser": "app",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-python.python", "charliermarsh.ruff", "ms-azuretools.vscode-docker"],
+      "settings": {
+        "python.defaultInterpreterPath": "/usr/local/bin/python",
+        "python.testing.pytestEnabled": true,
+        "python.testing.pytestArgs": ["tests"],
+        "ruff.nativeServer": "on",
+        "files.eol": "\n"
+      }
+    }
+  }
+}

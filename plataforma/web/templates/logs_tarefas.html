@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_componentes.html" import icone, cabecalho_pagina, tabela, paginacao %}
+{% block conteudo %}
+<div x-data="logsTarefas()" x-init="iniciar()">
+  {% include '_logs_nav.html' %}
+  {% call cabecalho_pagina('Pesquise as execuções do sistema e consulte os resultados por empresa. Os registros de ações dos usuários ficam na outra área de auditoria.') %}
+    <a class="btn secundario" href="/sincronizacao">{{ icone('refresh-cw') }} Ir para sincronização</a>
+  {% endcall %}
+  <form class="bloco logs-filtros" @submit.prevent="buscar()" aria-label="Filtros de tarefas">
+    <div class="grid">
+      <label class="medio">Pesquisar <input type="search" x-model="f.q" maxlength="200" placeholder="Nº da tarefa, empresa ou mensagem"></label>
+      <label>Tipo <select x-model="f.tipo"><option value="">Todos</option><template x-for="(rotulo,tipo) in MAPAS.tarefa_rotulo" :key="tipo"><option :value="tipo" x-text="rotulo"></option></template></select></label>
+      <label>Execução <select x-model="f.status_execucao"><option value="">Todas</option><option value="pendente">Na fila</option><option value="executando">Em andamento</option><option value="concluida">Finalizadas (com ou sem pendências)</option><option value="erro">Erro de execução</option><option value="cancelada">Interrompidas</option></select></label>
+      <label>Resultado da sincronização <select x-model="f.resultado_sync"><option value="">Todos</option><option value="com_falhas">Com falhas por empresa</option></select></label>
+    </div>
+    <details class="logs-periodo"><summary>Filtrar por período</summary><div class="sync-busca"><label>Criada a partir de <input type="date" x-model="f.criado_de"></label><label>Criada até <input type="date" x-model="f.criado_ate"></label><span class="ajuda">Datas de criação no horário de Brasília.</span></div></details>
+    <p class="err" x-show="erroFiltro" x-cloak role="alert" x-text="erroFiltro"></p>
+    <div class="acoes-bloco"><button type="submit" :disabled="carregandoLista">{{ icone('search') }} Pesquisar</button><button type="button" class="link" @click="limpar()">Limpar filtros</button></div>
+  </form>
+  <p class="sub" aria-label="Filtros aplicados" x-text="filtrosAplicados()"></p>
+  <div class="listagem" x-ref="listagem" tabindex="-1" :aria-busy="carregandoLista">
+    {{ paginacao(nome='tarefas',posicao='superior') }}
+    {% call tabela(['Tarefa', 'Tipo', 'Resultado', 'Criada em', 'Resumo'], vazio_x='total !== null && !lista.length && !carregandoLista', vazio_msg='Nenhuma tarefa encontrada. Ajuste a pesquisa ou o período.') %}
+      <template x-for="t in lista" :key="t.id"><tr>
+        <td><button type="button" class="link" @click="abrir(t.id)" :aria-label="'Ver resultado da tarefa '+t.id" x-text="'#'+t.id"></button></td>
+        <td x-text="MAPAS.tarefa_rotulo[t.tipo] || t.tipo"></td>
+        <td><span class="pill" :class="t.resumo.classe" x-text="t.resumo.rotulo"></span></td>
+        <td class="nowrap" x-text="fmtDataHora(t.criado_em)"></td>
+        <td class="logs-resumo" x-text="t.resumo.mensagem"></td>
+      </tr></template>
+    {% endcall %}
+    {{ paginacao(nome='tarefas') }}
+  </div>
+  <dialog class="detalhe-nota log-detalhe" x-ref="painel" aria-labelledby="log-titulo" @cancel.prevent="fechar()" @click="fecharSeFora($event)">
+    <header class="painel-cab"><h2 id="log-titulo" x-text="'Tarefa #'+(idAberto || '')"></h2><span class="espaco"></span><button type="button" class="secundario btn-sm" @click="fechar()">{{ icone('x') }} Fechar</button></header>
+    <div class="painel-corpo detalhe-nota-corpo" :aria-busy="carregandoDetalhe">
+      <p x-show="carregandoDetalhe" role="status">Carregando resultado…</p>
+      <div class="aviso err" x-show="erroDetalhe" role="alert"><span x-text="erroDetalhe"></span><button type="button" class="secundario btn-sm" @click="abrir(idAberto)">Tentar novamente</button></div>
+      <template x-if="detalhe"><div>
+        <p><span class="pill" :class="detalhe.resumo.classe" x-text="detalhe.resumo.rotulo"></span> <span x-text="MAPAS.tarefa_rotulo[detalhe.tipo] || detalhe.tipo"></span></p>
+        <p x-text="detalhe.resumo.mensagem"></p>
+        <p class="sub" x-text="'Início: '+(fmtDataHora(detalhe.iniciado_em) || 'Aguardando')+' · Fim: '+(fmtDataHora(detalhe.fim_em) || '—')"></p>
+        <button type="button" class="secundario btn-sm" x-show="detalhe.ativa" @click="abrir(idAberto)" :disabled="carregandoDetalhe">Atualizar resultado</button>
+        <p class="sub" x-show="detalhe.parametros?.origem_tarefa_id">Nova tentativa da tarefa <button type="button" class="link" @click="abrir(detalhe.parametros.origem_tarefa_id)" x-text="'#'+detalhe.parametros?.origem_tarefa_id"></button><span x-text="' · '+(detalhe.parametros?.empresa_ids?.length || 0)+' empresa(s) selecionada(s)'"></span></p>
+        <template x-if="detalhe.recuperacao?.tentativa_id"><p class="aviso ok" role="status">Nova tentativa registrada: <button type="button" class="link" @click="abrir(detalhe.recuperacao.tentativa_id)" x-text="'Ver tarefa #'+detalhe.recuperacao.tentativa_id"></button></p></template>
+        <template x-if="detalhe.recuperacao?.empresas.length"><details class="logs-recuperacao" open x-data="{pgFalhas:listagemLocal(detalhe.recuperacao.empresas)}" x-effect="pgFalhas.definir(detalhe.recuperacao.empresas)">
+          <summary x-text="'Recuperar falhas ('+detalhe.recuperacao.empresas.length+' empresa(s))'"></summary>
+          <p class="sub">Revise a orientação e selecione as empresas para uma nova consulta ao ADN. A disponibilidade considera o cadastro atual.</p>
+          {% if ui_teste %}<p class="aviso info">Neste ambiente de teste a nova tentativa fica na fila. O processamento automático está desativado e não há consulta ao ADN.</p>{% endif %}
+          <div class="listagem" tabindex="-1">
+            {{ paginacao('pgFalhas.total','pgFalhas.limite','pgFalhas.offset','pgFalhas.ir','pgFalhas.carregandoLista','falhas','superior','pgFalhas.erroLista','pgFalhas') }}
+            {% call tabela(['Selecionar','Empresa','Diagnóstico e próxima ação']) %}
+              <template x-for="(r,i) in pgFalhas.lista" :key="r.empresa_id || i"><tr>
+                <td><input type="checkbox" x-model.number="selecionadas" :value="r.empresa_id" :disabled="!r.elegivel || repetindo" :aria-label="'Selecionar '+r.empresa"></td>
+                <td><span x-text="r.empresa"></span><small class="sub sync-documento" x-text="fmtCnpj(r.cnpj)"></small></td>
+                <td class="logs-diagnostico"><span class="err" x-text="r.diagnostico.titulo"></span><p x-text="r.diagnostico.orientacao"></p><p class="warn" x-show="r.bloqueio" x-text="r.bloqueio"></p><button type="button" class="link" x-show="r.tentativa_id" @click="abrir(r.tentativa_id)" x-text="'Ver tarefa #'+r.tentativa_id"></button><details x-show="r.erro"><summary>Mensagem técnica</summary><p class="sub" x-text="r.erro"></p></details></td>
+              </tr></template>
+            {% endcall %}
+            {{ paginacao('pgFalhas.total','pgFalhas.limite','pgFalhas.offset','pgFalhas.ir','pgFalhas.carregandoLista','falhas') }}
+          </div>
+          <div class="acoes-bloco"><button type="button" @click="repetir()" :disabled="!selecionadas.length || repetindo || carregandoDetalhe" x-text="repetindo ? 'Aguarde…' : 'Repetir selecionadas ('+selecionadas.length+')'"></button><button type="button" class="link" @click="selecionadas=[]" :disabled="repetindo || !selecionadas.length">Limpar seleção</button></div>
+          <p class="err" x-show="erroRepetir" role="alert" x-text="erroRepetir"></p>
+        </details></template>
+        <template x-if="detalhe.resultado?.empresas"><details class="logs-resultados" :open="!detalhe.recuperacao?.empresas.length" x-data="{pgResultados:listagemLocal(detalhe.resultado.empresas)}" x-effect="pgResultados.definir(detalhe.resultado.empresas)">
+          <summary>Todos os resultados por empresa</summary>
+          <div class="listagem" tabindex="-1">
+            {{ paginacao('pgResultados.total','pgResultados.limite','pgResultados.offset','pgResultados.ir','pgResultados.carregandoLista','resultados','superior','pgResultados.erroLista','pgResultados') }}
+            {% call tabela(['Empresa','Resultado',['Novas','num'],['Eventos','num']], vazio_x='!pgResultados.total', vazio_msg='Nenhuma empresa processada nesta tarefa.') %}
+              <template x-for="(r,i) in pgResultados.lista" :key="r.empresa_id || r.cnpj || i"><tr>
+                <td><span x-text="r.empresa || r.razao_social || 'Empresa'"></span><small class="sub sync-documento" x-text="fmtCnpj(r.cnpj)"></small></td>
+                <td><span class="pill" :class="resultadoEmpresa(r).classe" x-text="resultadoEmpresa(r).rotulo"></span><p class="sub" x-show="r.erro" x-text="r.erro"></p><template x-if="r.itens"><ul class="lista-itens"><template x-for="(item,j) in r.itens" :key="j"><li :class="item.ok ? '' : 'err'"><span x-text="item.item"></span>: <span x-text="item.detalhe"></span></li></template></ul></template></td>
+                <td class="num" x-text="r.novas ?? '—'"></td><td class="num" x-text="r.eventos ?? '—'"></td>
+              </tr></template>
+            {% endcall %}
+            {{ paginacao('pgResultados.total','pgResultados.limite','pgResultados.offset','pgResultados.ir','pgResultados.carregandoLista','resultados') }}
+          </div>
+        </details></template>
+        <details class="logs-tecnico"><summary>Informações técnicas</summary>
+          <p class="sub" x-show="detalhe.erro" x-text="detalhe.erro"></p>
+          <pre class="listagem-itens" x-text="JSON.stringify({execucao:detalhe.status,parametros:detalhe.parametros,progresso:detalhe.progresso,resultado:detalhe.resultado,worker:detalhe.worker_id},null,2)"></pre>
+        </details>
+      </div></template>
+    </div>
+  </dialog>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ estatico('js/logs-tarefas.js') }}"></script>{% endblock %}

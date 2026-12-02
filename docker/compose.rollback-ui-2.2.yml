@@ -1,0 +1,7 @@
+# Retorna a imagem anterior a UI 2.2. Ambas usam o banco na revisao 0005.
+# Acrescentar depois de compose.yml e compose.local.yml.
+services:
+  api:
+    image: nfse-plataforma:rollback-ui-2.2-20261016
+  worker:
+    image: nfse-plataforma:rollback-ui-2.2-20261016

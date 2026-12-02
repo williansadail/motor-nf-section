@@ -1,0 +1,13 @@
+# Reversão de código da 1.1.0. Manter o schema 0007 e os dados novos.
+# Usar após compose.release.yml; não executar downgrade de banco em produção.
+services:
+  api:
+    image: nfse-plataforma:certificado-feedback-20261021
+    # A imagem anterior só conhece 0006; iniciar diretamente sobre o schema aditivo 0007.
+    command: uvicorn plataforma.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips '*'
+    environment:
+      NFSE_VERSAO_APLICATIVO: "SectionEmissor 1.0"
+  worker:
+    image: nfse-plataforma:certificado-feedback-20261021
+    environment:
+      NFSE_VERSAO_APLICATIVO: "SectionEmissor 1.0"
